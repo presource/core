@@ -5,6 +5,8 @@
 > **Area:** `src/function/queue.ts` (queue processor, lifecycle listeners)
 > **Date opened:** 2026-11-04
 
+> 2026-11-28 — trimmed: claims resolved by the November 2026 passes were removed at the owner's direction; pre-trim text is in git history.
+
 ## Context
 
 `functionQueue` is the package's sequential executor and the engine behind
@@ -42,9 +44,6 @@ A consumer can use a queue exactly once:
   `null`/`undefined` entry throws `TypeError` at destructuring instead of being
   skipped. A falsy-but-destructuring item (e.g. `0`) is skipped at `:85` but,
   because `continueQueue` is not called, also leaves `busy === true`.
-- the mutable internal `memory` is handed to callers (`:110-111`, existing
-  TODO), which is how the drain and falsy-item tests are forced to drive the
-  queue at all.
 
 ## Why it is the way it is
 

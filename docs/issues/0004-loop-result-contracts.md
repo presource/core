@@ -5,22 +5,22 @@
 > **Area:** `src/loop/while.ts`, `src/loop/until.ts`, `src/loop/for.ts`
 > **Date opened:** 2026-11-04
 
+> 2026-11-28 — trimmed: claims resolved by the November 2026 passes were removed at the owner's direction; pre-trim text is in git history.
+
 ## Context
 
 The three loop helpers share one idiom: the callback's return value is the loop's
 control signal. Returning exactly `undefined` continues; returning anything else
 (including `0`, `''`, `false`, `null`) breaks the loop and is meant to be the
-loop's result. That is what the JSDoc says for each of them:
+loop's result. That is what the JSDoc says for the `while` and `for` helpers:
 
 - `while.ts:54` — "@returns The final value of `params.result` after the loop
   ends";
 - `for.ts:88` — "@returns The final value of `record.result` after the loop
-  ends";
-- `until.ts:50-52` — "Behaves like a `do … while (!condition)` construct: the
-  loop body runs at least once".
+  ends".
 
-Two of the three do not do what the comment says, and in all three the
-`result` field handed to the callback is write-only.
+`loopWhile` does not do what its comment says, `loopUntil` returns no value at
+all, and in all three the `result` field handed to the callback is write-only.
 
 ## Gap
 
@@ -49,14 +49,6 @@ ordering and no `return` statement at all. `until.ts:58` already carries
 API`, but the inconsistency is stated the wrong way round: `loopWhile`'s
 `params.result` is always `undefined`, so the two functions agree in outcome and
 differ only in type.
-
-**`loopUntil`'s JSDoc contradicts the implementation.** The condition is
-evaluated in the `while` header (`until.ts:67`), so
-`loopUntil(() => true, cb)` runs the callback **zero** times — it is
-`while (!condition)`, not `do { … } while (!condition)`. The comment at `:50-52`
-promises "at least once", and `:66` ("Note: `!condition` makes this the logical
-inverse of `loopWhile`") describes the correct behavior three lines below the
-wrong one.
 
 **`params.result` is dead weight in all three loops.** A callback only ever sees
 a defined `result` if a previous iteration stored one, and a previous iteration
@@ -91,8 +83,6 @@ record.
 - `src/loop/until.ts:67-74` — same ordering, no `return` (function ends at
   `:75` with no value).
 - `src/loop/until.ts:58` — pre-existing TODO about the inconsistent return.
-- `src/loop/until.ts:50-52` vs `:66-67` — "runs at least once" vs
-  `while (!condition(params))`.
 - `src/loop/for.ts:90-99` — sync loop assigns `:93` then breaks `:94` then
   increments `:95-96`, returns `record.result` `:98`. Correct.
 - `src/loop/for.ts:129-137` — async loop, same correct ordering
@@ -116,10 +106,7 @@ Smallest change, per file:
    `@returns`.
 2. `until.ts:67-74` — same reorder, plus `return params.result;` to match
    `loopWhile`, closing the TODO at `:58`.
-3. `until.ts:50-52` — drop the "runs at least once" sentence (or convert the loop
-   to a real do-while if at-least-once is the intent — a separate decision, and
-   the one behavior change here that could surprise a consumer).
-4. JSDoc in all three: state that `result` is a write-only field within a run and
+3. JSDoc in all three: state that `result` is a write-only field within a run and
    that a callback should use its own closure to carry values forward.
 
 Alternatives considered and rejected:
@@ -136,7 +123,8 @@ Alternatives considered and rejected:
 - `loopWhile(() => true, () => 'halt')` returns `'halt'`.
 - `loopUntil` returns the same shape as `loopWhile` (or the TODO at `:58` is
   resolved in the other direction and both are documented as side-effect-only).
-- `loopUntil(() => true, cb)` runs `cb` zero times, and the JSDoc says so.
+- The pre-check is preserved: `loopUntil(() => true, cb)` still runs `cb` zero
+  times after the changes above.
 - `loopFor`/`loopForAsync` behavior is unchanged (already correct).
 - All three agree on the falsy-but-defined break rule (`0`/`''`/`false`/`null`
   break, `undefined` continues).

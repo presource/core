@@ -16,8 +16,11 @@ export * from './function';
 export * from './is';
 export * from './json';
 export * from './loop';
-// NOTE: './nexus' moved to the standalone '@presource/nexus' package
-// (packages/presource/nexus) — it depends on this package, not the reverse.
+// NOTE: './nexus' no longer exists here. The old '@presource/nexus' package was split:
+// its pure engine (node/tree/flow/clipboard/editing/bridge) is '@presource/workspace'
+// (packages/presource/workspace) and its React/reactflow UI is '@loadscript/workspace'
+// (packages/loadscript/workspace), which renders on top of that engine. Both depend on
+// this package, never the reverse.
 export * from './number';
 export * from './object';
 export * from './promise';

@@ -5,14 +5,17 @@
 > **Area:** `src/data/clone.ts`
 > **Date opened:** 2026-11-04
 
+> 2026-11-28 — trimmed: claims resolved by the November 2026 passes were removed at the owner's direction; pre-trim text is in git history.
+
 ## Context
 
 `dataClone` is the documented replacement for `JSON.parse(JSON.stringify(x))` in
 this workspace ("When To Use What" in the agent guidance, and `knowledge.md`:
 "deep clones arrays, plain objects, and primitives recursively… no shared
-references"). The module header repeats the promise at `data/clone.ts:8` —
-"producing a fully independent copy with no shared references" — and the example
-at `:32-37` shows a nested object mutation not affecting the original.
+references"). That guide line still overstates it; the module header was reworded
+on 2026-11-19 and now names the by-reference set (`src/data/clone.ts:3-8`, with
+the matching dispatch notes in the JSDoc at `:41-50`). The example at `:32-37`
+shows a nested object mutation not affecting the original.
 
 It is independent for arrays and plain objects. For everything else it is the
 identity function, and for cycles it does not return at all.
@@ -65,8 +68,9 @@ reference like the built-ins.
 The `default` branch is a deliberate performance choice: cloning `Date`/`Map`
 correctly requires per-type handling, and the author chose to treat
 "not array, not plain object" as "leaf". Under that rule the implementation is
-internally consistent; what is wrong is the header sentence at `:8` and the
-`knowledge.md` line that generalize it into "no shared references".
+internally consistent; what is wrong is the `knowledge.md` line that generalizes
+it into "no shared references" (the module header was reworded on 2026-11-19 to
+name the pass-through set — see Context).
 
 Cycles are the one case the rule cannot rescue, and `:16`/`:39` show the author
 already identified the missing visited-set as the fix, with the parameter
@@ -74,8 +78,10 @@ designed but never wired.
 
 ## Evidence
 
-- `src/data/clone.ts:8` — "producing a fully independent copy with no shared
-  references".
+- `knowledge.md:347` — "Deep clone of arrays, objects, and primitives. No shared
+  references." — the only unconditional claim left; the module header at
+  `src/data/clone.ts:3-8` and the JSDoc dispatch notes at `:41-50` were reworded
+  on 2026-11-19 and already name the by-reference set.
 - `src/data/clone.ts:16,19` — the documented-but-unused `cache` parameter.
 - `src/data/clone.ts:39` — `TODO: pending - cache param in type signature but not
   in implementation`.
@@ -105,11 +111,12 @@ designed but never wired.
    `cache` as `WeakMap<object, any>` so it matches the implementation, and make it
    optional and undocumented-for-public-use if the signature must stay stable.
 2. **Decide the built-in story, then make doc and code agree.**
-   - *Option A (preferred):* keep `default` as pass-through and change `:8` plus
-     the JSDoc at `:21-30` to state it precisely — "arrays and plain objects are
-     deep-copied; every other value, including `Date`, `Map`, `Set`, `RegExp`,
-     functions and class instances, is carried over by reference". Cheap, honest,
-     zero behavior risk for the nine consumer packages.
+   - *Option A (preferred):* keep `default` as pass-through and state it
+     precisely in `knowledge.md` — "arrays and plain objects are deep-copied;
+     every other value, including `Date`, `Map`, `Set`, `RegExp`, functions and
+     class instances, is carried over by reference". The module header and the
+     JSDoc have said exactly this since the 2026-11-19 reword, so only the guide
+     is left. Cheap, honest, zero behavior risk for the nine consumer packages.
    - *Option B:* add per-type branches for `Date` (`new Date(+v)`), `RegExp`
      (`new RegExp(v.source, v.flags)`), `Map`/`Set` (rebuild, cloning entries),
      and clone class instances via `Object.create(Object.getPrototypeOf(v))` plus
@@ -134,8 +141,9 @@ Alternatives considered and rejected:
 
 - A cyclic plain object/array clones successfully, and the clone's cycle points
   at the clone (`copy.self === copy`).
-- `dataClone`'s JSDoc and `knowledge.md` state exactly which types are copied and
-  which are carried over — no unconditional "no shared references" claim.
+- `knowledge.md` states exactly which types are copied and which are carried
+  over — no unconditional "no shared references" claim there (the module header
+  and the JSDoc already state it).
 - If option B is taken: `Date`/`Map`/`Set`/`RegExp` results are `not.toBe`
   the source and `toBeInstanceOf` the right constructor; class instances keep
   their prototype.

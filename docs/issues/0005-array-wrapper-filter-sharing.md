@@ -5,6 +5,8 @@
 > **Area:** `src/array/wrapper/**` (`select`, `random`, `retain`, `each`, `index`)
 > **Date opened:** 2026-11-04
 
+> 2026-11-28 — checked for cross-references to the removed 0012 record; this file had none, so no claims were changed.
+
 ## Context
 
 `arrayWrapper` is the proxy-backed chainable array facade advertised in

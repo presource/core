@@ -31,9 +31,10 @@ Recorded on 2026-11-04 from `packages/presource/core`:
 | `npx tsc --noEmit` | 0 diagnostics |
 | Coverage | Statements 100% (1176/1176), Branches 99.27% (413/416), Functions 100% (372/372), Lines 100% (1076/1076) |
 
-The three uncovered branches are proven dead code and are recorded in
-[0011](./0011-api-surface-and-doc-drift.md); every other branch of every
-runtime module is now exercised.
+The three uncovered branches were proven dead code and were recorded in
+[0011](./0011-api-surface-and-doc-drift.md) until the 2026-11-28 trim removed that
+section — they have since been deleted from the source, and every other branch of
+every runtime module is exercised.
 
 ## Index
 
@@ -41,16 +42,15 @@ runtime module is now exercised.
 |---|---|---|---|
 | [0001](./0001-script-async-never-settles.md) | `script/async` | Blocking | `scriptAsync().process()` never settles when a task rejects or when a stale retry short-circuits, and the rejection surfaces only as `unhandledRejection`. |
 | [0002](./0002-function-queue-one-shot-busy.md) | `function/queue` | Blocking | `busy` is never cleared on the drain/kill paths, so a `functionQueue` instance processes exactly one batch; a `null` entry throws before its guard, and `kill()` is not silent. |
-| [0003](./0003-script-chain-returns-accessor-not-relay.md) | `script/chain` | Significant | `scriptChain` returns the plain accessor, not the awaitable relay its own header documents, so `await` resolves without draining the queue. |
-| [0004](./0004-loop-result-contracts.md) | `loop/*` | Significant | `loopWhile` breaks before storing its result so it can never return a defined value; `loopUntil` returns `void` and its "runs at least once" doc is wrong; `params.result` is unobservable in all three loops. |
-| [0005](./0005-array-wrapper-filter-sharing.md) | `array/wrapper` | Significant | `select` mutates the shared `config.filter` array (silently narrowing its parent), accepts request types it cannot evaluate, and `random`/`retain`/`each` disagree with the other methods about the active filter. |
+| [0003](./0003-script-chain-returns-accessor-not-relay.md) | `script/chain` | Significant | `scriptChain` returns the plain accessor while its type advertises an awaitable relay, so awaiting it is a no-op barrier that never drains the queue. |
+| [0004](./0004-loop-result-contracts.md) | `loop/*` | Significant | `loopWhile` breaks before storing its result so it can never return a defined value; `loopUntil` returns `void`; `params.result` is unobservable in all three loops. |
+| [0005](./0005-array-wrapper-filter-sharing.md) | `array/wrapper` | Significant | `select` mutates the shared `config.filter` array (silently narrowing its parent) and accepts request types it cannot evaluate; `random` ignores the active filter entirely, and `retain` can never drop filter-hidden elements. |
 | [0006](./0006-typename-empty-sentinel.md) | `type`, `is`, `to`, `object` | Significant | `typeName` returns `''` for `null`, `undefined`, null-prototype objects and anonymous-class instances alike, so `typeSwitch` routes the latter two into the `null` case; `knowledge.md` documents different values. |
 | [0007](./0007-typeswitch-delegation-gaps.md) | `type/switch`, `type/switchAsync` | Minor | Nested delegation helpers exist only for declared case keys (undeclared → `TypeError`, not `default`), and the nested spread overwrites `args.value`. |
 | [0008](./0008-isempty-semantics-and-null-safety.md) | `is/empty`, `is/function` | Significant | `isEmpty` falls through to `!!input`, so `true`/Date/Map/Set/function/class/Promise report "empty" while `null`/`0`/`false` report "non-empty"; `isEmptyArray`/`isEmptyObject` throw on `null`; generators are not functions. |
 | [0009](./0009-dataclone-reference-sharing-and-cycles.md) | `data/clone` | Significant | `dataClone` returns Date/Map/Set/RegExp/class/boxed/function values by reference and overflows the stack on a cyclic object, contradicting `knowledge.md`'s "no shared references". |
 | [0010](./0010-object-module-review-list.md) | `object/*`, `data/list` | Review list | Null-prototype hazards, reference aliasing, sentinel collisions, write-swallowing traps, read-mutating observer, and the two unimplemented stubs — one row each, for triage. |
-| [0011](./0011-api-surface-and-doc-drift.md) | cross-cutting | Review list | Signature-vs-behavior drift, unreachable branches, unexported public types, barrel surface risks, and every stale line in `knowledge.md`. |
-| [0012](./0012-applied-fixes-2026-11.md) | `constants`, `array`, `array/wrapper` | Closed | The six defects that were fixed in the same pass rather than pinned: missing constants, `arrayCreate` hang, lexicographic `keys` sort, `is('invalid')` always-false, `count` `TypeError`, debug `console.log`. |
+| [0011](./0011-api-surface-and-doc-drift.md) | cross-cutting | Review list | Signature-vs-behavior drift, unexported public types, barrel surface risks, and every stale line in `knowledge.md`. |
 
 ## Severity vocabulary
 
@@ -75,5 +75,7 @@ runtime module is now exercised.
 ## Related
 
 - `knowledge.md` (package root) — the API reference this log repeatedly cites.
-- `packages/presource/nexus` — depends on this package; `src/index.ts:19-20`
-  records the move.
+- `packages/presource/workspace` (`@presource/workspace`) — the pure workspace engine
+  split out of the retired `@presource/nexus`; depends on this package, and
+  `packages/loadscript/workspace` (`@loadscript/workspace`) renders its React UI on top
+  of that engine. `src/index.ts:19-23` records the move.

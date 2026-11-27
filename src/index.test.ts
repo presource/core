@@ -26,8 +26,9 @@ import { typeSwitch } from './type';
  *
  * src/index.ts re-exports 18 submodule barrels (lines 7-28: array, boolean, class,
  * conditions, constants, data, function, is, json, loop, number, object, promise,
- * script, string, task, to, type). './nexus' is intentionally absent — it now lives in
- * the standalone @presource/nexus package (index.ts:19-20).
+ * script, string, task, to, type). './nexus' is intentionally absent — that module left
+ * for good when the old @presource/nexus package was split into @presource/workspace
+ * (pure engine) and @loadscript/workspace (React UI on top of it); see index.ts:19-23.
  *
  * `EXPECTED_EXPORTS` is the hand-derived union of the runtime (non-type) exports of all
  * 18 barrels, i.e. the concatenation of every per-module list asserted in
