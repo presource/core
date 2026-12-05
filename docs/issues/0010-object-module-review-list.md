@@ -66,3 +66,40 @@ Priority vocabulary: **P1** — a consumer can be silently corrupted or hit a
   the source and pinned in `src/object/unflatten.test.ts` as expected behavior.
 - `objectTransform`'s fixed-point iteration (correct and pinned, including the
   self-referencing-rule break).
+
+## Update — 2026-12-05 (validity re-verification)
+
+Re-verified against the working tree on 2026-12-05: **the list still stands.** All 19 rows
+describe behavior that is still live — reference aliasing in `objectMerge`/`objectFill`/
+`objectObserve`/`objectScan`, the `objectRegistry` `undefined` sentinel, the null-prototype
+throws in `objectHasKey`, the `''`-alias degradation in `objectAlias`, the proxy `set` and
+missing `deleteProperty` traps, `dataList`'s `path.join('.')` symbol throw, and both stubs —
+and 17 of the 19 are still pinned by the named test files. The two deliberate gaps are the ones
+this file already records: row 13's self-reloop `RangeError` (left unpinned on purpose, the
+message is engine-dependent) and row 12's non-throwing `objectSwitch(null, {})` case (still
+unpinned — `src/object/switch.test.ts` contains no nullish-input call at all), which the row's
+suggested action still asks for.
+
+Corrections to three rows — recorded here rather than edited in place, per `README.md` →
+*Rules of the log*:
+
+- **Row 2 (`jsonUpdate` mutates `primaryObject`): the quoted TODO text is stale.** The marker
+  was reworded (it now names the in-place merge and the by-reference leaf sharing rather than
+  `let result = primaryObject`) and moved to `src/json/update.ts:59-61`. The **documentation
+  half of the suggested action is already applied**: the JSDoc `@returns` now states plainly
+  that the merge result is the **mutated** `primaryObject`, not a copy, and that it can share
+  leaves with both inputs (`src/json/update.ts:55-57`). What remains open is the code decision —
+  clone-then-merge or keep in-place.
+- **Row 12 (throw-path pinning): "pinned in `src/object/each.test.ts` only" and "nothing in
+  `switch.test.ts` pins a throw" are both stale.** `src/object/switch.test.ts:254-264` now pins
+  the non-callable-case `TypeError` (asserted as `{ threw: true, name: 'TypeError' }`), and
+  `src/object/has.test.ts:73-89` pins both nullish-receiver throws and the null-prototype
+  `hasOwnProperty is not a function` throw. The row's remaining substance is unchanged: the
+  throws are still engine messages matched by substring, and the non-throwing
+  `objectSwitch(null, {})` path is still the unpinned half.
+- **Row 17 (`objectPopulate`): the "let the two consumer call sites fail at compile time"
+  clause is stale.** A repo-wide search finds **zero** non-test call sites — the symbol appears
+  only in `src/object/populate.ts`, its own test, and the two barrel name lists
+  (`src/object/index.test.ts:44`, `src/index.test.ts:62,:91`). Deleting the export is therefore a
+  barrel-list edit, not a consumer migration; the row's implement-or-remove choice is otherwise
+  as written.

@@ -150,3 +150,38 @@ Alternatives considered and rejected:
 - The `arrayEach`/`objectEach`/`loopFor` params objects being a single shared,
   mutated record (tracked in
   [0011](./0011-api-surface-and-doc-drift.md)).
+
+## Update — 2026-12-05 (validity re-verification)
+
+Re-verified against the working tree on 2026-12-05: **the issue still stands.** Every
+runtime gap claim above holds, at drifted coordinates — `loopWhile` still breaks before it
+stores (`src/loop/while.ts:69-79`: break at `:73`, the store at `:77`, `return params.result`
+at `:79`), `loopUntil` still has no `return` at all (`src/loop/until.ts:76-87`, the function
+ends at `:87` with no value), and `loopFor`/`loopForAsync` remain the correct reference with
+their assign-then-break ordering (`src/loop/for.ts:98-105` sync, `:137-142` async). The
+pinning tests named under **Tests to add** still pin the same outcomes, so no acceptance
+criterion above is met.
+
+Corrections to the body's quotations and anchors — recorded here rather than edited in place,
+per `README.md` → *Rules of the log*:
+
+- The `while.ts:54` JSDoc contradiction is **resolved**: `@returns` now states that
+  `params.result` is "effectively ALWAYS `undefined`", naming both the always-`undefined`
+  store and the store-less break path (`src/loop/while.ts:58-59`). Comment and code agree;
+  only the runtime ordering gap remains of that bullet.
+- The `for.ts:88` quotation is stale: `@returns` was reworded and now reads "The breaking
+  return value; `undefined` when the loop runs out of iterations"
+  (`src/loop/for.ts:93-94`) — an accurate description of `loopFor`, so that Context bullet no
+  longer describes a lying comment.
+- The `until.ts:58` TODO was reworded into the corrected statement (neither helper can hand a
+  value back; the two agree in outcome and differ only in type) and now sits at
+  `src/loop/until.ts:62-66`. Read Proposal item 2's "closing the TODO at `:58`" as `:62`.
+- Proposal item 3 (JSDoc stating `result` is write-only within a run) is **applied** — all
+  three `@property result` blocks say so: `src/loop/while.ts:18-20`,
+  `src/loop/until.ts:19-21`, `src/loop/for.ts:20-23`. The `for` variant states the asymmetry
+  explicitly: the value IS returned by the loop, but a following pass never exists, so a
+  callback still cannot observe a defined `result`.
+
+Net: proposal items 1 and 2 stay open (the `while.ts` reorder, and `until.ts`'s reorder plus
+missing `return`); item 3 is done, and both JSDoc contradictions this issue opened with are
+gone.

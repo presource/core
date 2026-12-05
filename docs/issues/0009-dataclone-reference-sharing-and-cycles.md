@@ -172,3 +172,36 @@ Alternatives considered and rejected:
 - Performance benchmarks or an iterative (stack-free) rewrite.
 - `dataList`'s separate symbol-key and delete-trap problems
   ([0010](./0010-object-module-review-list.md)).
+
+## Update — 2026-12-05 (validity re-verification)
+
+Re-verified against the working tree on 2026-12-05: **the issue still stands** — all four
+claims hold. Built-ins, class instances, boxed primitives, functions, Symbols, BigInts and
+null-prototype objects are still returned by reference at any depth; a cyclic plain object or
+array still dies with `RangeError` rather than cloning; the declared-but-unused `cache`
+parameter is still only in the type; symbol keys and non-enumerable own properties are still
+dropped.
+
+Corrections to the body's narrative and anchors — recorded here rather than edited in place,
+per `README.md` → *Rules of the log*:
+
+- **`src/data/clone.ts` was rewritten for performance, so the `typeName`/`typeSwitch`/`objectEach`
+  dispatch shape that Gap, Why and Evidence describe no longer exists** (the `:42-56` dispatcher,
+  the `:44`/`:46-53` branches, the `:55` `default: ({ value }) => value` and the `:47`/`:48-51`
+  `objectEach` copy are all dead coordinates). The current shape is direct predicates with no
+  dispatch at all: uncached recursion for arrays at `src/data/clone.ts:65` (`data.map(…)`) and for
+  plain objects at `:74`, the `Object.keys` loop rebuilding into a bare `{}` at `:71-75`, and the
+  unconditional fall-through `return data` at `:82` — which is the same by-reference leak, now one
+  statement instead of a `typeSwitch` case. The rewritten header documents the pass-through set
+  and the sparse-array/getter consequences (`:27-46`). The `cache?: any[]` declaration is still in
+  the `Structure` type (`src/data/clone.ts:18`) while the implementation takes one parameter
+  (`:60`), and the verbatim TODO is now at `src/data/clone.ts:59`.
+- **Behavior is unchanged and still pinned**, so the rewrite is not a partial fix: shared
+  references for Date/Map/Set/RegExp/class/boxed/function values in `src/data/clone.test.ts:88-155`;
+  the cyclic `RangeError` for both an object and an array at `:299-315`; symbol keys dropped at
+  `:219-227`; non-enumerable own props dropped and enumerable getters invoked once at
+  `:253-296`.
+- **`knowledge.md:347` still reads "Deep clone of arrays, objects, and primitives. No shared
+  references."** — so Option A is still only half shipped: the module header and JSDoc have named
+  the pass-through set since the 2026-11-19 reword, and the guide line this issue exists to
+  correct is the one line left.

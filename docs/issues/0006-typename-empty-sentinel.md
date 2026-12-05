@@ -153,3 +153,40 @@ this issue so the flips are visible in one diff:
   [0009](./0009-dataclone-reference-sharing-and-cycles.md)).
 - Nested-delegation gaps inside `typeSwitch`
   ([0007](./0007-typeswitch-delegation-gaps.md)).
+
+## Update — 2026-12-05 (validity re-verification)
+
+Re-verified against the working tree on 2026-12-05: **the issue still stands.** Every gap
+claim above holds — `typeName` still answers `''` for `null`, `undefined`, a null-prototype
+object and an anonymous-class instance alike, `typeSwitch` still routes the last two into the
+`null` case, `objectEnsures` still keys such a value `{ null: <obj> }`, and
+`knowledge.md`'s table still disagrees. Corrections to the body's anchors and quotations,
+recorded here rather than edited in place:
+
+- **`typeName` was rewritten (memoised) since this file was written, so the quoted one-liner
+  at `type/name.ts:14` and the Evidence bullet that quotes it are stale.** The current
+  implementation is a `WeakMap`-memoised function (`src/type/name.ts:29-54`), but the sentinel
+  is unchanged: the early return for a constructor-less value is `:34`, the name resolution is
+  still `((ctor as any)?.name || '').toLowerCase()` at `:47`, and the empty-string outcomes are
+  pinned verbatim in `src/type/name.test.ts:26` (`null`), `:31` (`undefined`), `:111-113`
+  (null-prototype, anonymous-class instance, null-prototype with own keys) and `:171`.
+- **`typeSwitch` no longer rescues the sentinel with a ternary, so `type/switch.ts:86-87`
+  (cited three times above) is a dead coordinate.** The resolution now lives in a named
+  helper, `resolveCaseName`, which answers `undefined` and `null` explicitly before the name
+  lookup (`src/type/switch.ts:110-111`) and maps only a constructor-less `''` onto the `null`
+  case (`src/type/switch.ts:115`). **Routing behavior is unchanged** — a null-prototype object
+  still lands in `null` (`src/type/switch.test.ts:202-208`) — so Proposal B's "resolve by value
+  instead of by name" is half-done for the two nullish values and the four-shape collapse this
+  issue is about is untouched. The async twin mirrors the helper
+  (`src/type/switchAsync.ts:90-97`).
+- **Proposal A's consumer-audit list is stale.** The live `typeName(` call sites in this
+  package are now only `src/type/switch.ts:114`, `src/type/switchAsync.ts:95` and
+  `src/is/function.ts:28,:42`. `json/update.ts`, `boolean/cases.ts` and `data/clone.ts` were
+  rewritten (direct predicates, no `typeSwitch`/`typeName` dispatch) and no longer call it, so
+  the blast radius of option A inside `@presource/core` is smaller than the audit list implies;
+  `object/ensures.ts` still is a consumer of the resolved name. The external packages named in
+  that proposal still need the audit as written (see [0011](./0011-api-surface-and-doc-drift.md)
+  → *Update — 2026-12-05*, anchor arbitration for the two cross-cited coordinates).
+  `toString` and `objectEnsures`, which the Evidence bullets above cite, are **indirect**
+  consumers: each calls `typeSwitch` (`src/to/string.ts:45`, `src/object/ensures.ts:31`) rather
+  than `typeName`, so the helper correction is exactly what they inherit.

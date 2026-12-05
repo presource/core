@@ -179,3 +179,45 @@ read it as: anything in `@presource/workspace`, `@loadscript/workspace` or the o
 consumer packages. The same substitution applies to the `@presource/nexus` consumer-audit
 named in [0006](./0006-typename-empty-sentinel.md) § Proposal — that proposal text is a
 snapshot of the 2026-11-04 pass and is untouched.
+
+## Update — 2026-12-05 (validity re-verification)
+
+Re-verified against the working tree on 2026-12-05: **every row in this file still describes
+live divergence** — no signature-drift row has been fixed, no `knowledge.md` line listed above
+has been rewritten, and the unexported-type and barrel-surface rows all still read true. The
+`TODO: pending` inventory still resolves in full: all 21 markers are present (several at drifted
+coordinates — e.g. `script/async.ts` now `:20`/`:139`, `data/clone.ts` now `:59`,
+`json/update.ts` now `:59`, `function/control.ts` now `:47`, `function/chain.ts` now `:108`,
+`string/includes.ts` now `:75`, `object/extract.ts`'s marker now sits at `:80`), and the 22nd,
+non-marker row survives as the explicit `resolveCaseName` helper described in the first
+correction below. Corrections to record:
+
+- **The "`typeSwitch` guesses the difference afterwards" clause in the `knowledge.md` drift
+  table (and the matching inventory row citing `src/type/switch.ts:86-87`) is stale.**
+  `resolveCaseName` now answers `undefined` and `null` explicitly before any name lookup
+  (`src/type/switch.ts:110-111`); only a constructor-less `''` still maps onto `'null'`
+  (`src/type/switch.ts:115`). The row's substance stands — `knowledge.md` still advertises
+  `typeName(null)` → `'null'` while the function returns `''` (`src/type/name.ts:34`) — but
+  nothing guesses any more.
+- **`functionDelay`'s "replaces the stored handle" wording is imprecise.** Nothing is stored:
+  the reschedule helper is a fresh recursive `functionDelay(callback, time)` call
+  (`src/function/delay.ts:30`) inside the exported arrow (`:22-23`), and that new timer's handle
+  is simply discarded. The consequence the row describes is unchanged — the initial handle is the
+  only one that escapes, so a self-rescheduling callback cannot be stopped from outside — but the
+  mechanism is a dropped handle, not an overwritten one.
+- **Three counts in this file have drifted.** Alias-importing test files are now **107** (the
+  barrel-surface row says 105); module `index.test.ts` files are now **19 plus the root
+  `src/index.test.ts`** (the coverage row says 18) — the P3 row's other half, "18 take the
+  relative path", is still exactly right; and the message-less `toThrow(TypeError)` sites are now
+  **49** (the engine-sensitive bullet says roughly 45). The two exact counts are exact: the root
+  export list is **97** names (`src/index.test.ts`) and the barrel test blocks total **120**.
+- **The engine-sensitive bullet misattributes one message.** `'Cannot add property b, object is
+  not extensible'` is not pinned in `src/object/has.test.ts` / `each.test.ts` / `update.test.ts` /
+  `alias.test.ts` — those four pin the other four V8 messages listed there. The extensible message
+  is pinned only in `src/object/fill.test.ts:141` (the frozen-target `objectFill` case), so add
+  that file to the bullet's list.
+- **Anchor arbitration against the sibling issues.** This file's `src/type/name.ts:34` (the `''`
+  early return) and `src/data/clone.ts:64-82` (the branches that pass values through) are the
+  **correct** coordinates today; [0006](./0006-typename-empty-sentinel.md)'s `type/name.ts:14`
+  and [0009](./0009-dataclone-reference-sharing-and-cycles.md)'s `clone.ts:44-53` are stale —
+  both files carry their own dated Update with the current anchors, and neither body was edited.
