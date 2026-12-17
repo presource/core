@@ -1,6 +1,6 @@
 {
     "name": "@presource/core",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "description": "Core Javascript Utility",
     "type": "module",
     "main": "src/index.ts",
@@ -28,6 +28,10 @@
     },
     "author": "NQQT",
     "license": "ISC",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/presource/core.git"
+    },
     "devDependencies": {
         "@vitest/coverage-v8": "^4.1.12",
         "happy-dom": "^21.0.4"

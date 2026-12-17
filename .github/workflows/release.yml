@@ -1,0 +1,41 @@
+name: Release @presource/core
+
+# Manual-only while trusted publishing is being tested for this package.
+# Add a `push: tags: ['v*']` trigger once the OIDC setup is verified.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Required for npm trusted publishing (OIDC). No NPM_TOKEN is used.
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Node 24's npm supports trusted publishing (>= 11.5.1); pin a version
+      # that also has the `npm trust` CLI (11.15+) so the toolchain is known.
+      - name: Ensure npm supports trusted publishing
+        run: npm install --global 'npm@^11.15.0'
+
+      # No lockfile is committed in this repository.
+      - name: Install dependencies
+        run: npm install
+
+      - name: Test
+        run: npm test
+
+      - name: Publish
+        run: npm publish --access public
