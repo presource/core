@@ -20,16 +20,16 @@ export const isBoolean = (unknown: any): unknown is boolean => typeConstructor(u
  * Checks whether a value is strictly equal to `true`.
  *
  * @param value - The value to test.
- * @returns `true` if the value is strictly `true`; `false` otherwise.
+ * @returns `true` if the value is strictly `true`, narrowing to `true` (docs/issues/0011 P1);
+ *          `false` otherwise.
  */
-// TODO: pending - Missing type predicate: should be (value: any): value is true
-export const isBooleanTrue = (value: any) => value === true;
+export const isBooleanTrue = (value: any): value is true => value === true;
 
 /**
  * Checks whether a value is strictly equal to `false`.
  *
  * @param value - The value to test.
- * @returns `true` if the value is strictly `false`; `false` otherwise.
+ * @returns `true` if the value is strictly `false`, narrowing to `false` (docs/issues/0011 P1);
+ *          `false` otherwise.
  */
-// TODO: pending - Missing type predicate: should be (value: any): value is false
-export const isBooleanFalse = (value: any) => value === false;
+export const isBooleanFalse = (value: any): value is false => value === false;

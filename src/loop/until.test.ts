@@ -19,36 +19,52 @@ describe('Until Loop (Basic)', () => {
 
     test('Should break when callback returns a non-undefined value', () => {
         let count = 0;
-        loopUntil(() => count === 100, () => {
+        const result = loopUntil(() => count === 100, () => {
             count++;
             if (count === 3) return 'break';
         });
         expect(count).toBe(3);
+        // The breaking value is stored before the break test and returned (0004 fix)
+        expect(result).toBe('break');
     });
 
-    // CONTRACT: `loopUntil` has NO return statement (src/loop/until.ts:67-87 —
-    // the break exits without a value), unlike `loopWhile` which returns
-    // `params.result`. Even a callback that breaks with a value yields undefined.
-    test('Always returns undefined, including when the callback breaks with a value', () => {
+    // CONTRACT (docs/issues/0004 fix): `loopUntil` now assigns `params.result` BEFORE the
+    // break test AND returns it (src/loop/until.ts — the old no-`return` / void contract
+    // and its TODO are gone), matching `loopWhile` and `loopFor`. The returned value comes
+    // from the BREAKING iteration; `count` freezes at the breaking pass.
+    test('Returns the breaking value, with count frozen at the breaking pass', () => {
+        const observed: Record<string, unknown>[] = [];
         let passes = 0;
+        let countAtBreak: number | undefined;
 
         const result = loopUntil(
             () => passes === 100,
-            () => {
+            (params) => {
+                observed.push({ count: params.count, result: params.result });
                 passes++;
-                if (passes === 3) return 'halt';
+                if (passes === 3) {
+                    countAtBreak = params.count;
+                    return 'halt';
+                }
                 return undefined;
             },
         );
 
         expect(passes).toBe(3);
-        expect(result).toBeUndefined();
-        expect(typeof result).toBe('undefined');
+        // A following pass never sees a defined result: every continuing pass stored `undefined`
+        expect(observed).toStrictEqual([
+            { count: 0, result: undefined },
+            { count: 1, result: undefined },
+            { count: 2, result: undefined },
+        ]);
+        // count = the continuing passes before the break; the breaking pass does not advance it
+        expect(countAtBreak).toBe(2);
+        expect(result).toBe('halt');
     });
 
-    // CONTRACT (verified against src/loop/until.ts:76): the condition is checked
+    // CONTRACT (verified against src/loop/until.ts:74): the condition is checked
     // in the `while` header BEFORE the first pass, so an already-true condition
-    // runs the body ZERO times. The `loopUntil` JSDoc (src/loop/until.ts:49-66)
+    // runs the body ZERO times. The `loopUntil` JSDoc (src/loop/until.ts:50-64)
     // documents that pre-check explicitly — it is `while (!condition)`, not
     // `do … while (!condition)`.
     test('True up-front condition runs the body zero times (do-until JSDoc is wrong)', () => {
@@ -71,7 +87,7 @@ describe('Until Loop (Basic)', () => {
     });
 
     // CONTRACT: both the condition and the callback receive the SAME mutable
-    // params record. Key order matches the object literal at src/loop/until.ts:68-73.
+    // params record. Key order matches the object literal at src/loop/until.ts:66-71.
     test('Condition and callback share one params record with the exact key set', () => {
         const conditionSnaps: Record<string, unknown>[] = [];
         const callbackSnaps: Record<string, unknown>[] = [];
@@ -169,12 +185,13 @@ describe('Until Loop (Basic)', () => {
         ]);
     });
 
-    // Any defined value — including the falsy ones — is the break signal.
-    test.each([0, false, '', null] as const)('Falsy-but-defined return %p stops the loop', (haltValue) => {
+    // Any defined value — including the falsy ones — is the break signal, and it is
+    // returned (docs/issues/0004: store-before-break + the new `return params.result`).
+    test.each([0, false, '', null] as const)('Falsy-but-defined return %p stops the loop and is returned', (haltValue) => {
         let passes = 0;
         let conditionCalls = 0;
 
-        loopUntil(
+        const result = loopUntil(
             () => {
                 conditionCalls++;
                 return passes === 100;
@@ -188,5 +205,6 @@ describe('Until Loop (Basic)', () => {
 
         expect(passes).toBe(2);
         expect(conditionCalls).toBe(2);
+        expect(result).toBe(haltValue);
     });
 });

@@ -162,7 +162,7 @@ describe('Object Scan', () => {
         ]);
     });
 
-    test('The path array is a per-level copy, so mutating it does not leak to siblings', () => {
+    test('The path array is a per-level copy, so mutating it does not leak into the recursion', () => {
         const example = { a: { x: 1 }, b: { y: 2 } };
         const records: any[] = [];
         objectScan(example, ({ path, key }) => {
@@ -173,18 +173,18 @@ describe('Object Scan', () => {
             records.push({ key, at: 'exit', path: [...path] });
         });
 
-        // Each property gets a fresh slice of its parent's path, so the top-level sibling 'b'
-        // is unaffected by the mutation performed for 'a'. The recursion appends the parent key
-        // itself, which is why the mutated 'a' shows up twice inside the nested level.
+        // The child path is rebuilt from the PRISTINE internal array (issue 0010 scan-row), so
+        // the mutation above no longer doubles the parent key inside the nested level: 'x'
+        // reports ['a'], not the old ['a','a'], and the sibling 'b' is unaffected either way.
         expect(records).toStrictEqual([
             { key: 'a', at: 'entry', path: [] },
             { key: 'a', at: 'exit', path: ['a'] },
-            { key: 'x', at: 'entry', path: ['a', 'a'] },
-            { key: 'x', at: 'exit', path: ['a', 'a', 'x'] },
+            { key: 'x', at: 'entry', path: ['a'] },
+            { key: 'x', at: 'exit', path: ['a', 'x'] },
             { key: 'b', at: 'entry', path: [] },
             { key: 'b', at: 'exit', path: ['b'] },
-            { key: 'y', at: 'entry', path: ['b', 'b'] },
-            { key: 'y', at: 'exit', path: ['b', 'b', 'y'] }
+            { key: 'y', at: 'entry', path: ['b'] },
+            { key: 'y', at: 'exit', path: ['b', 'y'] }
         ]);
     });
 

@@ -6,13 +6,14 @@ import { scriptChain, scriptAsync, scriptPause } from '@presource/core';
  *
  * Expected runtime surface, hand-derived from the four `export *` lines in
  * src/script/index.ts (lines 8-11) and the runtime exports of each source file:
- *   ./async   -> scriptAsync   (src/script/async.ts:68)
- *   ./chain   -> scriptChain (src/script/chain.ts:75)
+ *   ./async   -> scriptAsync   (src/script/async.ts:79)
+ *   ./chain   -> scriptChain (src/script/chain.ts:84)
  *   ./pause   -> scriptPause (src/script/pause.ts:14)
  *   ./resolve -> scriptResolve (src/script/resolve.ts:44)
  *
- * `ScriptAsync`, `ScriptChain`, `ScriptResolve`, `Configs`, `RelayObject`, `Callback`
- * are type-only exports and must not appear at runtime.
+ * `ScriptAsync`, `ScriptChain`, `ScriptResolve`, `RelayObject`, `Callback`
+ * are type-only exports and must not appear at runtime. (`Configs` was removed
+ * entirely with the unused `configs` parameter — docs/issues/0011 P3.)
  */
 const EXPECTED_EXPORTS = ['scriptAsync', 'scriptChain', 'scriptPause', 'scriptResolve'];
 

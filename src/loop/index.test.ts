@@ -4,13 +4,20 @@ import { loopFor, loopWhile, loopUntil } from '@presource/core';
 /**
  * src/loop/index.ts barrel contract.
  *
- * Expected runtime surface, hand-derived from the three `export *` lines in
- * src/loop/index.ts (lines 8-10) and the runtime exports of each source file:
- *   ./for   -> loopFor (for.ts:96), loopForAsync (for.ts:135)
- *   ./until -> loopUntil (until.ts:67)
- *   ./while -> loopWhile (while.ts:61)
+ * Expected runtime surface, hand-derived from the named value re-exports in
+ * src/loop/index.ts and the runtime exports of each source file:
+ *   ./for   -> loopFor (for.ts), loopForAsync (for.ts)
+ *   ./until -> loopUntil (until.ts)
+ *   ./while -> loopWhile (while.ts)
  *
- * `Structure` / `StructureAsync` / `Callback` / `Condition` are type-only.
+ * Type-only surface (docs/issues/0011 loop row): every loop module now exports its
+ * payload types. The barrel re-exports them under module-qualified names
+ * (ForArgument/ForCallback/ForStructure/ForStructureAsync, UntilArgument/
+ * UntilCondition/UntilCallback, WhileArgument/WhileCondition/WhileCallback) —
+ * explicit rather than `export *` because the bare names are ambiguous across
+ * modules (TS2308), and `Structure` additionally collides with array/wrapper's at
+ * the root. Types are invisible to Object.keys, so the runtime assertions below
+ * are unchanged.
  */
 const EXPECTED_EXPORTS = ['loopFor', 'loopForAsync', 'loopUntil', 'loopWhile'];
 

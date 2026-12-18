@@ -2,36 +2,50 @@
  * Synchronous type-switch utility.
  *
  * Inspects the runtime type of a value and dispatches to a matching
- * case callback. Each callback also receives one nested-delegation helper
- * PER DECLARED CASE KEY of `cases` (declaring a `number` case adds
- * `args.number()`; there are no built-in or short-form aliases), so a
- * matched handler can re-dispatch another value into any case handler it
- * declared. For the async variant see {@link typeSwitchAsync}.
+ * case callback. Each matched callback receives an `args` object carrying:
+ * - `value` - the dispatch value for this level;
+ * - `parentValue` - the value dispatched one level up (`undefined` at the top
+ *   level), so a nested handler can read both the forwarded and the parent value
+ *   (0007 proposal 3);
+ * - one canonical delegation helper per documented type name (`string`,
+ *   `number`, `boolean`, `object`, `array`, `function`, `undefined`, `null`),
+ *   ALWAYS present whether the key is declared or not (0007 proposal 1): each
+ *   re-dispatches the forwarded value through the normal match-or-`default`
+ *   lookup, so an undeclared type name resolves through `default` instead of
+ *   throwing, and a non-callable case value comes back raw like the top-level
+ *   rule (0007 proposals 1 + 4);
+ * - one extra helper per remaining declared case key (custom type names such as
+ *   `'date'`, plus `default` and `''`), which dispatch straight to that key's
+ *   case value regardless of the forwarded value's type, preserving the custom
+ *   key extensibility the pattern is built on (0007 proposal 2).
  *
- * PERF NOTES (measured, paired in-process against the pre-optimisation build):
- * - The args object is built eagerly with a plain `Object.keys` loop. Two lazy
- *   variants were tried and are SLOWER, so do not re-introduce them:
- *     * `Object.defineProperty` accessors per key  -> ~0.63x
- *     * a lazy `Proxy` + module-level traps          -> 0.07x-0.12x once a handler
- *       spreads the args (`{ ...args }`, i.e. every nested delegation), because a
- *       proxy spread costs one `ownKeys` + one `getOwnPropertyDescriptor` + one
- *       `get` trap call per key plus the seal materialisation.
- *   The eager build only allocates the same one closure per declared case key the
- *   original implementation allocated, so it is never worse, and the nested /
- *   spread paths keep V8's fast plain-object spread.
+ * Case keys resolve from the value's runtime type name; `null` / `undefined`
+ * answer directly, and a constructor-less value (`''`, e.g. a null-prototype
+ * object or an anonymous-class instance) is looked up under the `''` key and
+ * otherwise falls to `default` - it is never rerouted to `null` (0006 option B).
+ *
+ * For the async variant see {@link typeSwitchAsync}.
+ *
+ * PERF NOTES:
+ * - The args object is built eagerly with a plain loop. Lazy variants were tried
+ *   and measured SLOWER, so do not re-introduce them: `Object.defineProperty`
+ *   accessors per key (~0.63x) and a lazy `Proxy` + module-level traps
+ *   (0.07x-0.12x once a handler spreads the args, because a proxy spread costs
+ *   one `ownKeys` + one `getOwnPropertyDescriptor` + one `get` trap call per key
+ *   plus the seal materialisation).
  * - A non-callable case returns without building args at all (the handler can
  *   never observe the object): ~1.5x for small case maps, ~3.5x for large ones.
- * - Each nested helper comes from the module-level `createNestedCallback` factory
- *   rather than a closure created in the loop body: same object, ~1.1x-1.5x faster
- *   on the nested / spread paths because the closures share one function object.
+ * - Each nested helper comes from the module-level `createNestedCallback`
+ *   factory rather than a closure created in the loop body: same object, ~1.1x-
+ *   1.5x faster on the nested / spread paths because the closures share one
+ *   function object. Helpers capture `cases` lazily (they read case values only
+ *   when invoked), so a `cases` object with GETTER values is read exactly once
+ *   per matched function key and never for the other keys (the pre-0007 build
+ *   read the matched key twice and every other key once). Side effect: a handler
+ *   that mutates `cases` between dispatch and a helper call now sees the
+ *   mutation, where the old build-time capture froze the handler.
  * - `typeName` is skipped entirely for `null` / `undefined` inputs and is itself
  *   constructor-cached (see ./name.ts).
- * - Observable side effect of skipping the unused work: a `cases` object whose
- *   values are GETTERS is read FEWER times (never more) - a function case reads the
- *   matched key twice and each other key once (2/1/1) instead of the original
- *   2/1/2, and a static case now reads only the matched key (1/0/0 instead of
- *   2/1/2). Every returned value is unchanged; only getter / Proxy-trap call
- *   counts move, which is the intended saving.
  */
 import { typeName } from './name';
 import { objectHasKey } from '../object';
@@ -48,6 +62,10 @@ type Cases<T> = {
     default?: (args: { value: T } & Nested) => any;
     undefined?: (args: Nested) => any;
     null?: (args: Nested) => any;
+    // The '' key catches constructor-less values (null-prototype objects,
+    // anonymous-class instances): their resolved name is '' (0006 option B), so
+    // an explicit '' entry wins and anything else falls through to `default`.
+    ''?: (args: Nested) => any;
     string?: (args: { value: string } & Nested) => any;
     number?: (args: { value: number } & Nested) => any;
     array?: (args: { value: any[] } & Nested) => any;
@@ -58,16 +76,17 @@ type Cases<T> = {
 
 /**
  * Nested delegation helpers injected into each case callback's `args`.
- * Each property is a sync callback that, when called, will dispatch
- * to the corresponding case handler with the provided value.
+ * Each property is a sync callback that, when called, re-dispatches the provided
+ * value. `parentValue` carries the value dispatched one level up (0007 proposal
+ * 3); it is data, not a helper.
  *
- * The declared keys below are the documented set only: at runtime the injected
- * helpers are exactly `Object.keys(cases)`, so an unrecognised key (e.g. `wat`)
- * also arrives as a helper, and a documented key with no entry in `cases` does
- * not (pinned in src/type/switch.test.ts, 'injects exactly one nested helper
- * per declared case key').
+ * At runtime the injected helpers are the eight canonical type names ALWAYS
+ * (match-or-`default` routing) plus one extra per remaining declared case key
+ * (forced routing to that key), pinned in src/type/switch.test.ts.
  */
 type Nested = {
+    parentValue: any;
+
     default: Callback;
 
     number: Callback;
@@ -104,75 +123,98 @@ type TypeSwitch = <T>(value: T, cases: Cases<T>) => any;
  * constructor-cached {@link typeName}.
  *
  * @param input - The value whose case key is needed.
- * @returns The type name used to look the case up (`''` becomes `'null'`).
+ * @returns The type name used to look the case up. A constructor-less value
+ *          (`''`) is returned as `''` and routes through the `''` key /
+ *          `default` - it is deliberately NOT rerouted to `'null'` (0006 option B).
  */
 const resolveCaseName = (input: any): string => {
     if (input === undefined) return 'undefined';
     if (input === null) return 'null';
-    // typeName returns '' for constructor-less values (e.g. Object.create(null));
-    // those have always been routed to the `null` case.
-    const name = typeName(input);
-    return name === '' ? 'null' : name;
+    return typeName(input);
 };
+
+/**
+ * Canonical type names that ALWAYS receive a nested delegation helper, whether
+ * or not `cases` declares them (0007 proposal 1). Declaration order is fixed so
+ * `Object.keys(args)` is deterministic: `value`, `parentValue`, then these,
+ * then the remaining declared keys in `cases` order.
+ */
+const NESTED_KEYS = ['string', 'number', 'boolean', 'object', 'array', 'function', 'undefined', 'null'];
 
 /**
  * Builds one nested delegation helper.
  *
  * The factory is module-level on purpose: every helper then shares a single
- * function object and a two-slot closure context instead of a closure created
- * inside the `for` body, which V8 compiles with a per-iteration context. Measured
- * 1.09x-1.48x faster than the in-loop closure (and 0.96x-1.18x faster than the
- * original `objectEach` build) on the nested / spread paths, while producing a
- * byte-identical args object.
+ * function object instead of a closure created inside the `for` body. The
+ * helper captures `cases` + `parentValue` and dispatches lazily, so it routes
+ * through the same match-or-`default` logic as a top-level call:
+ * - no `forcedName`: the forwarded value is dispatched BY ITS OWN TYPE
+ *   (canonical helper, 0007 proposal 1);
+ * - `forcedName` set: dispatch targets that key directly regardless of the
+ *   forwarded value's type (extra declared key such as `'date'` or `default`,
+ *   0007 proposal 2).
+ * A non-callable case value comes back raw, matching the top-level rule
+ * (0007 proposal 4).
  *
- * @param args - The args object every helper spreads into the next case.
- * @param caseHandler - The case value captured at build time, so later mutations
- *                      of `cases` cannot swap the handler mid-dispatch.
+ * @param cases - The cases object the helper re-dispatches into.
+ * @param parentValue - The value dispatched one level up, handed to the nested
+ *                      dispatch as `args.parentValue`.
+ * @param forcedName - Optional declared key to dispatch to directly.
  * @returns The `args[key]` callback.
  */
-const createNestedCallback = (args: any, caseHandler: any): Callback =>
-    // `{ ...args, value: val }` and the optional call are load-bearing: they keep
-    // the historical outcomes (nullish case value hands back `undefined`, other
-    // non-callables throw `TypeError: caseHandler is not a function`) and the
-    // fresh-object semantics of a nested delegation.
-    (val: any) => caseHandler?.({ ...args, value: val });
+const createNestedCallback = (cases: any, parentValue: any, forcedName?: string): Callback =>
+    (val: any) => dispatch(val, cases, parentValue, forcedName);
+
+/**
+ * Performs one dispatch level: resolve the case name (or use `forcedName`),
+ * pick the matching handler (falling back to `default`), build the args object
+ * and invoke it. A non-callable match (including the no-match-no-default case)
+ * is returned as-is without building args.
+ *
+ * @param input - The value whose type will be inspected.
+ * @param cases - The cases object to dispatch into.
+ * @param parentValue - The value dispatched one level up (`undefined` at top level).
+ * @param forcedName - Optional declared key to dispatch to directly.
+ * @returns The result of the matched case.
+ */
+const dispatch = (input: any, cases: any, parentValue: any, forcedName?: string): any => {
+    const name = forcedName === undefined ? resolveCaseName(input) : forcedName;
+
+    // Pick the matching case handler, falling back to `default`
+    const caseFunction = objectHasKey(cases, name) ? cases[name] : cases.default;
+
+    // A non-callable case never receives the args object, so it is not built at all.
+    if (!isFunction(caseFunction)) return caseFunction;
+
+    // Build the args object: the dispatch value, the parent value (0007 proposal 3),
+    // then the canonical helpers, then one extra helper per remaining declared key.
+    const args: any = { value: input, parentValue };
+    for (const key of NESTED_KEYS) args[key] = createNestedCallback(cases, input);
+    // `Object.keys` widens the declared case keys to `string`; reading through this
+    // record view is a compile-time-only alias of the same object.
+    const caseHandlers: Record<string, any> = cases;
+    for (const key of Object.keys(cases)) {
+        // Canonical keys are already present; only extra declared keys ('date',
+        // 'default', '', custom names) get their own forced-routing helper.
+        if (!objectHasKey(args, key)) args[key] = createNestedCallback(caseHandlers, input, key);
+    }
+
+    // Invoke the matched handler with the fully populated args object.
+    return caseFunction(args);
+};
 
 /**
  * Performs a synchronous type switch on the given value.
  *
  * Determines the runtime type name of `input`, looks up the
  * corresponding handler in `cases`, and invokes it with an `args`
- * object containing the original value plus nested delegation methods.
- * If the matched case is a function it is called synchronously;
- * otherwise the raw value is returned directly.
+ * object containing the dispatch value, the parent value and the nested
+ * delegation helpers. If the matched case is a function it is called
+ * synchronously; otherwise the raw value is returned directly.
  *
  * @template T - The type of the value being inspected.
  * @param input - The value whose type will be inspected.
  * @param cases - An object mapping type names to handler callbacks.
  * @returns The result of the matched case handler.
  */
-export const typeSwitch: TypeSwitch = (input, cases) => {
-    const name = resolveCaseName(input);
-
-    // Pick the matching case handler, falling back to `default`
-    const caseFunction = objectHasKey(cases, name) ? cases[name] : cases.default;
-
-    // A non-callable case never receives the args object, so it is not built at
-    // all. This is the only structural saving available: the eager helper loop
-    // below allocates exactly what the original implementation allocated.
-    if (!isFunction(caseFunction)) return caseFunction;
-
-    // Build the args object that will be passed to the matched handler. The loop
-    // is `Object.keys`-driven (own enumerable keys, in insertion order with
-    // integer keys first) - the same set and order `objectEach` walked - but
-    // without that helper's shared parameter object.
-    const args: any = { value: input };
-    // `Object.keys` widens the declared case keys to `string`, which `Cases<T>` cannot
-    // index (it has no index signature). Reading through this record view is a
-    // compile-time-only alias of the same object: identical keys, order and values.
-    const caseHandlers: Record<string, any> = cases;
-    for (const key of Object.keys(cases)) args[key] = createNestedCallback(args, caseHandlers[key]);
-
-    // Invoke the matched handler with the fully populated args object.
-    return caseFunction(args);
-};
+export const typeSwitch: TypeSwitch = (input, cases) => dispatch(input, cases, undefined);

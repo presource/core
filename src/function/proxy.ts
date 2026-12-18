@@ -32,12 +32,15 @@ type Callback = (args: Arguments) => any;
 export const functionProxy = (callback: Callback) => {
     let currentKey: null | string = null;
 
-    // TODO: pending - `throughGetQuery` / `currentKey` live in this factory closure and are
-    // only cleared when the proxy is CALLED, so a property read used for a non-call purpose
-    // leaves the flag set and the next bare call is reported with that stale key (pinned in
-    // src/function/proxy.test.ts, "a property read without a call leaves the key for the
+    // DESIGN DECISION (docs/issues/0011 P3, resolved — was a TODO): the pair is NOT cleared
+    // when a read is superseded. The "stale" key is the mechanism `functionChain` relies on:
+    // a `.prop` read followed later by a call must still report that key (pinned in
+    // src/function/chain.test.ts, "a property read keeps its key for the next root call"),
+    // and clearing on supersession has no observable effect anyway — a superseding read
+    // overwrites `currentKey` immediately. The leak itself stays pinned in
+    // src/function/proxy.test.ts ("a property read without a call leaves the key for the
     // next call"). Each `functionProxy` call owns its own pair — see the sibling test
-    // "each functionProxy call owns its own key state" (docs/issues/0011, P3).
+    // "each functionProxy call owns its own key state".
     let throughGetQuery = false;
     // Stand-in proxy function — the Proxy target, invoked when the proxy is called as a function
     const proxyFunction = (...params: any[]) => {

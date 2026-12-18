@@ -38,7 +38,7 @@ export const booleanPartialTrue = (cases: { [key: string]: any }) => {
 /**
  * Returns true if at least one condition in the cases object is falsy.
  *
- * Nested objects are judged by `booleanPartialTrue`, so a nested object only counts as falsy when every one of its leaves is falsy - see the note on the object branch below before treating that recursion as a typo.
+ * Nested objects are judged by `booleanPartialTrue`, so a nested object only counts as falsy when every one of its leaves is falsy - see the decided-contract note on the object branch below before treating that recursion as a typo.
  *
  * @param cases - An object whose values are the conditions to evaluate.
  * @returns true if any condition resolves to falsy; false otherwise.
@@ -47,14 +47,22 @@ export const booleanPartialFalse = (cases: { [key: string]: any }) => {
   let result = false;
   booleanCases(cases, ({ value }) => {
     const boolValue = typeSwitch(value, {
-      // Nested objects recurse through booleanPartialTrue, NOT through this helper - see the note below
-      // TODO: pending - Nested objects are evaluated with `booleanPartialTrue` here:
-      // the caller inverts the result with `!boolValue`, so a nested object signals
-      // 'falsy' only when all of its leaves are falsy. Swapping in
-      // `booleanPartialFalse` would report an all-truthy nested object as partial-false
-      // (pinned in partial.test.ts). Whether the divergence is deliberate or simply
-      // unfixed is undecidable from the source, so changing it must be a deliberate,
-      // test-visible decision
+      // DECIDED CONTRACT (resolves the old TODO; docs/issues/0011 caution row) — NOT a
+      // swap candidate. Two mechanisms cooperate here:
+      //  1. `booleanCases` recurses into nested objects with the SAME callback, so any
+      //     falsy nested leaf fires this callback directly and sets the result.
+      //  2. This `object:` branch only ever SEES a nested object when that recursion
+      //     found no falsy leaf (all leaves truthy at every depth) or an empty object
+      //     (hard-coded truthy) — and `booleanPartialTrue(nested)` is `true` in exactly
+      //     those cases, so `!boolValue` yields no signal. The shared nested rule is
+      //     "a nested object is truthy iff some leaf is truthy"; this helper's falsy
+      //     signal is its negation, which is why the recheck can never misfire.
+      // Swapping in `booleanPartialFalse` would re-read the nested value as "any leaf
+      // falsy" and the caller's `!boolValue` would then report an ALL-TRUTHY nested
+      // object as partial-false: `booleanPartialFalse({a:{b:true,c:true}})` flips from
+      // the correct `false` to `true` (pinned in partial.test.ts), and the evaluation
+      // order pinned by the short-circuit counters changes too. The divergence is
+      // deliberate; keep `booleanPartialTrue`.
       object: ({ value: objValue }) => (Object.keys(objValue).length ? booleanPartialTrue(objValue) : true),
       default: () => value,
     });

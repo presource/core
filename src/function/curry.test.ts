@@ -3,11 +3,12 @@ import { functionCurry } from '@presource/core';
 /**
  * Contract under test: `functionCurry(fn)` (src/function/curry.ts).
  *
- * The implementation fires only when `args.length === fn.length`; anything else
- * (partial OR over-applied) returns `curried.bind(null, ...args)`. Consequences:
- * - over-applied calls never fire (the bound accumulator keeps growing)
- * - defaulted parameters shrink `fn.length`, so extra arguments stop the call
- * - rest parameters make `fn.length === 0`, so ANY argument stops the call
+ * The implementation fires when `args.length >= fn.length`; anything below that count
+ * returns `curried.bind(null, ...args)`. Consequences (the gate used to be exact
+ * equality — docs/issues/0011 P3 resolved it to `>=`):
+ * - over-applied calls fire immediately, passing EVERY argument through
+ * - defaulted parameters shrink `fn.length`, so extra arguments fire with them
+ * - rest parameters make `fn.length === 0`, so ANY call count fires
  * - `bind(null, ...)` drops the receiver, so the target always runs with `this === undefined`
  */
 describe('Testing Curry Function - the ability to construct curry function easily', () => {
@@ -47,19 +48,19 @@ describe('Testing Curry Function - the ability to construct curry function easil
         expect(spy).toHaveBeenCalledWith(1, 2, 3);
     });
 
-    it('never fires when the function is over-applied', () => {
+    it('fires immediately when the function is over-applied', () => {
         const spy = vi.fn((a: number, b: number, c: number) => a + b + c);
         const curried = functionCurry(spy);
 
-        // 4 !== 3, so the accumulator keeps re-binding instead of calling through
-        const once = curried(1, 2, 3, 4);
-        expect(typeof once).toBe('function');
-        expect(typeof once()).toBe('function');
-        expect(typeof once()()).toBe('function');
-        expect(spy).toHaveBeenCalledTimes(0);
+        // 4 >= 3, so the call fires straight away with all four arguments; the target
+        // sums a+b+c and simply ignores the fourth (docs/issues/0011 P3 — it used to
+        // keep re-binding and never fire)
+        expect(curried(1, 2, 3, 4)).toBe(6);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenCalledWith(1, 2, 3, 4);
     });
 
-    it('fires on the exact declared arity only (defaulted parameters)', () => {
+    it('fires as soon as the argument count reaches fn.length (defaulted parameters)', () => {
         // A defaulted parameter is not counted, so `fn.length` is 1
         const withDefault = (a: number, b = 10) => a + b;
         expect(withDefault.length).toBe(1);
@@ -68,28 +69,22 @@ describe('Testing Curry Function - the ability to construct curry function easil
         // The declared arity fires immediately, using the default for `b`
         expect(curried(1)).toBe(11);
 
-        // Supplying more arguments than `fn.length` never fires
-        const extra = functionCurry(withDefault)(1, 2);
-        expect(typeof extra).toBe('function');
-        expect(typeof extra()).toBe('function');
+        // Over-application fires too: both arguments reach the target, replacing the default
+        expect(curried(1, 2)).toBe(3);
 
         // Chaining onto the already-fired result is a TypeError, not a curried call
         expect(() => (functionCurry(withDefault)(1) as any)(2)).toThrow(TypeError);
     });
 
-    it('treats rest parameters as a zero-arity function', () => {
+    it('treats rest parameters as a zero-arity function (any call count fires)', () => {
         const withRest = (...args: number[]) => args.length;
         expect(withRest.length).toBe(0);
 
         const curried = functionCurry(withRest);
-        // Only the bare call matches `fn.length === 0`
+        // `>= 0` holds for every argument count, so each call fires with all of them
         expect(curried()).toBe(0);
-
-        // Any argument stops the call, and re-calling the bound result never catches up
-        const one = curried(1);
-        expect(typeof one).toBe('function');
-        expect(typeof one()).toBe('function');
-        expect(typeof one()()).toBe('function');
+        expect(curried(1)).toBe(1);
+        expect(curried(1, 2, 3)).toBe(3);
     });
 
     it('curries zero argument functions', () => {
@@ -97,7 +92,8 @@ describe('Testing Curry Function - the ability to construct curry function easil
         const curried = functionCurry(zero);
 
         expect(curried()).toBe('zero');
-        expect(typeof curried(1)).toBe('function');
+        // Over-application fires as well: `1 >= 0`, and the extra argument is passed through
+        expect(curried(1)).toBe('zero');
     });
 
     it('curries one argument functions', () => {
@@ -105,7 +101,8 @@ describe('Testing Curry Function - the ability to construct curry function easil
         const curried = functionCurry(identity);
 
         expect(curried('echo')).toBe('echo');
-        expect(typeof curried('a', 'b')).toBe('function');
+        // Over-application fires: `2 >= 1`, and the target sees both arguments
+        expect(curried('a', 'b')).toBe('a');
     });
 
     it('keeps the arity of every function form', () => {

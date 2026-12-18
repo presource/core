@@ -47,16 +47,17 @@ describe('arrayWrapper', () => {
         // The get trap returns `available[k]`, which is undefined for unknown keys
         expect((wrapper as any).notAMethod).toBeUndefined();
         expect(typeof (wrapper as any).notAMethod).toBe('undefined');
-        // The proxy target is the placeholder function, which has no own enumerable keys
+        // The proxy target is the bare factory function, which has no own enumerable keys
         expect(Object.keys(wrapper)).toStrictEqual([]);
     });
 
-    test('the instance is a callable proxy backed by the placeholder handler', () => {
+    test('the instance is callable and unwraps to the wrapped array', () => {
         const wrapper = arrayWrapper()(sample);
         // objectProxy wraps a function target, so the instance is callable...
         expect(typeof wrapper).toBe('function');
-        // ...but calling it hits the not-yet-implemented `handler` placeholder target
-        expect((wrapper as any)()).toBeNull();
+        // ...and calling it hands back the wrapped element (0005 item 5: the target
+        // used to be a `null` placeholder — the call is the unwrap operation now)
+        expect((wrapper as any)()).toBe(sample);
     });
 
     test('extension callbacks returning a valid value hand it back to the caller', () => {
@@ -108,22 +109,30 @@ describe('arrayWrapper', () => {
         expect(received.instance).toBe(wrapper);
         // A root wrapper gets the default empty config object
         expect(Object.keys(received.config)).toStrictEqual([]);
-        // Param keys are exactly these five (the `params` literal built in the `get` trap)
-        expect(Object.keys(received).sort()).toStrictEqual(['args', 'config', 'element', 'instance', 'wrapper']);
+        // Param keys are exactly these nine: the long names, the w/e/c/i aliases the
+        // get trap now populates, plus the extension `args` array
+        expect(Object.keys(received).sort()).toStrictEqual([
+            'args', 'c', 'config', 'e', 'element', 'i', 'instance', 'w', 'wrapper'
+        ]);
     });
 
-    test('the documented w/e/c/i aliases are not populated at runtime', () => {
-        // Params declares w/e/c/i shorthands but the get trap only
-        // builds wrapper/element/config/instance, so the aliases are undefined.
-        let aliases: any = null;
+    test('the documented w/e/c/i aliases mirror the long param names', () => {
+        // The Params type has always advertised the shorthands, and the get trap now
+        // populates them alongside the long names (0005 item 5)
+        let captured: any = null;
         const $array = arrayWrapper({
             probe: (params: any) => {
-                aliases = { w: params.w, e: params.e, c: params.c, i: params.i };
+                captured = { w: params.w, e: params.e, c: params.c, i: params.i };
                 return null;
             }
         });
-        $array(sample).probe();
-        expect(aliases).toStrictEqual({ w: undefined, e: undefined, c: undefined, i: undefined });
+        const wrapper = $array(sample);
+        wrapper.probe();
+        // Each alias is the SAME reference as its long-named counterpart
+        expect(captured.w).toBeInstanceOf(Function);
+        expect(captured.e).toBe(sample);
+        expect(captured.c).toStrictEqual({});
+        expect(captured.i).toBe(wrapper);
     });
 
     test('an extension callback shadows a built-in method of the same name', () => {
@@ -161,16 +170,16 @@ describe('arrayWrapper', () => {
         expect(wrapper.is('empty')).toBe(false);
     });
 
-    test('G18: a no-element wrapper still calls to null, but count() throws', () => {
+    test('G18: a no-element wrapper unwraps to undefined, but count() throws', () => {
         // `arrayWrapper()()` builds the proxy with `element === undefined`: the
-        // instance is the callable placeholder (`handler` Proxy target), so invoking it
-        // yields null, while any method that reads the element dereferences it.
+        // instance unwraps to that undefined element, while any method that reads
+        // the element dereferences it.
         const wrapper = arrayWrapper()() as any;
-        // The instance itself is the callable proxy, not the null it returns.
+        // The instance itself is the callable proxy, not the value it returns.
         expect(typeof wrapper).toBe('function');
-        // Calling it runs the not-yet-implemented placeholder handler.
-        expect(wrapper()).toBeNull();
-        // Method reads do NOT go through the placeholder: `count` resolves to
+        // Calling it unwraps the (missing) element — undefined, not null.
+        expect(wrapper()).toBeUndefined();
+        // Method reads do NOT go through the target: `count` resolves to
         // countFunction, whose `instance.each` reaches arrayEach and reads
         // `list.length` on undefined (src/array/each.ts:59) => TypeError.
         expect(() => wrapper.count()).toThrow(TypeError);

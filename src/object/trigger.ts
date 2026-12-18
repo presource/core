@@ -34,7 +34,8 @@ type TriggerList = { [key: string]: TriggerFunction };
  * For each property in `input`, if a matching key exists in `triggers`,
  * the corresponding callback is invoked with a rich arguments object.
  * If the callback returns a plain object, its own enumerable keys are shallow-merged into
- * the output (overwriting on conflict); any other return value - including a primitive -
+ * the output (overwriting on conflict); if it returns an ARRAY, the array is assigned to the
+ * triggered key as its replacement value; any other return value - including a primitive -
  * is discarded, and the property itself is then absent from the output.
  * Properties with no matching trigger are copied unchanged.
  *
@@ -58,8 +59,10 @@ export const objectTrigger = (input: { [key: string]: any }, triggers: TriggerLi
 
             // Run the trigger for this key
             const result = triggers[key](params);
-            // A plain-object result is shallow-merged into the output; anything else is dropped
+            // A plain-object result is shallow-merged into the output; an ARRAY result becomes
+            // the triggered key's replacement value (issue 0010 row 7); anything else is dropped
             if (isObject(result)) objectUpdate(output, result);
+            else if (Array.isArray(result)) output[key] = result;
         } else {
             // No trigger registered: copy the entry through as-is
             output[key] = value;

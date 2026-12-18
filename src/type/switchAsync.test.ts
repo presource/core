@@ -1,5 +1,10 @@
 import { typeSwitchAsync } from '@presource/core';
 
+// The args shape every matched handler now receives (0007): the dispatch value,
+// the parent value, then the eight canonical helpers ALWAYS, then any extra
+// declared keys in cases order. Mirrors src/type/switch.test.ts.
+const CANONICAL_KEYS = ['value', 'parentValue', 'string', 'number', 'boolean', 'object', 'array', 'function', 'undefined', 'null'];
+
 describe('Type Switch in Async format', () => {
     test('Value is returned correctly with undefined', async () => {
         const result = await typeSwitchAsync(undefined, {
@@ -193,36 +198,38 @@ describe('Type Switch Checking', () => {
         expect(await typeSwitchAsync('x', ['a', 'b'] as any)).toBeUndefined();
     });
 
-    // Handler args mirror the sync variant: `value` plus one async helper per declared key.
-    test('injects exactly one nested helper per declared case key', async () => {
-        expect(await typeSwitchAsync('x', { string: (args) => Object.keys(args) })).toStrictEqual(['value', 'string']);
-        expect(await typeSwitchAsync(null, { null: (args) => Object.keys(args) })).toStrictEqual(['value', 'null']);
-        expect(await typeSwitchAsync(undefined, { undefined: (args) => Object.keys(args) })).toStrictEqual([
-            'value',
-            'undefined'
-        ]);
+    // 0007 proposal 1: the canonical helpers are materialized unconditionally;
+    // declared non-canonical keys are appended as extra helpers in cases order.
+    test('injects the canonical helpers always plus one extra per remaining declared key', async () => {
+        expect(await typeSwitchAsync('x', { string: (args) => Object.keys(args) })).toStrictEqual(CANONICAL_KEYS);
+        expect(await typeSwitchAsync(null, { null: (args) => Object.keys(args) })).toStrictEqual(CANONICAL_KEYS);
+        expect(await typeSwitchAsync(undefined, { undefined: (args) => Object.keys(args) })).toStrictEqual(CANONICAL_KEYS);
         expect(
             await typeSwitchAsync('x', {
                 string: (args: any) => Object.keys(args),
                 date: () => 'D',
                 wat: () => 'W'
             })
-        ).toStrictEqual(['value', 'string', 'date', 'wat']);
+        ).toStrictEqual([...CANONICAL_KEYS, 'date', 'wat']);
     });
 
-    // null-prototype objects report an empty type name and are resolved to the 'null' case.
-    test('routes null-prototype objects to the null case', async () => {
+    // 0006 option B: '' (constructor-less) routes through the '' key / `default`,
+    // never the `null` case.
+    test('routes null-prototype objects past the null case to default', async () => {
         expect(
             await typeSwitchAsync(Object.create(null), { null: async () => 'NULLCASE', default: async () => 'DEFAULT' })
-        ).toBe('NULLCASE');
+        ).toBe('DEFAULT');
         expect(await typeSwitchAsync(Object.create(null), { object: () => 'OBJECTCASE', default: () => 'DEF' })).toBe(
             'DEF'
         );
+        // An explicit '' case key wins over default for constructor-less values
+        expect(await typeSwitchAsync(Object.create(null), { '': () => 'EMPTYCASE', default: () => 'DEF' })).toBe('EMPTYCASE');
     });
 
     // ------------------------------------------------------------------
-    // Nested delegation: each helper is an async callback that re-invokes the
-    // target handler with `{ ...args, value: val }`.
+    // Nested delegation: each helper is an async callback that re-dispatches
+    // through the full match-or-`default` logic with the forwarded value and
+    // the parent value under `parentValue` (0007 proposal 3).
     // ------------------------------------------------------------------
     test('nested async helper awaits the delegated handler', async () => {
         expect(
@@ -257,13 +264,47 @@ describe('Type Switch Checking', () => {
             })
         ).toBe(1);
 
-        // Missing arguments forward as undefined
+        // 0007 flip: a missing argument forwards undefined, which ROUTES like any
+        // other value - no `undefined`/`default` key is declared, so the helper
+        // resolves to undefined instead of force-hitting the `number` handler
         expect(
             await typeSwitchAsync('outer', {
                 number: ({ value }) => `N:${JSON.stringify(value)}`,
                 string: async ({ number }) => await number()
             })
-        ).toBe('N:undefined');
+        ).toBeUndefined();
+    });
+
+    // 0007 proposals 1-3: parent-value visibility and undeclared-name routing
+    // (async mirror of the sync suite).
+    test('nested handlers read parentValue and undeclared names hit default', async () => {
+        // One level: parentValue is the top-level input
+        expect(
+            await typeSwitchAsync('TOP', {
+                number: ({ parentValue }) => parentValue,
+                string: async ({ number }) => await number(1)
+            })
+        ).toBe('TOP');
+        // Two levels: parentValue is the IMMEDIATE parent (here the number 1
+        // dispatched one level up), not the root value
+        expect(
+            await typeSwitchAsync('L1', {
+                string: async (args: any) => (args.value === 'L1' ? await args.number(1) : `${args.value}<${args.parentValue}`),
+                number: async (args: any) => await args.string('L2')
+            })
+        ).toBe('L2<1');
+        // Undeclared canonical name with a default declared: default receives the value
+        expect(
+            await typeSwitchAsync('x', { string: async (args: any) => await args.number(2), default: async ({ value }: any) => `D:${value}` })
+        ).toBe('D:2');
+        // Extra declared keys keep forced routing; static extra values return raw
+        expect(
+            await typeSwitchAsync('x', {
+                string: async ({ date }: any) => await date(new Date(0)),
+                date: async ({ value }: any) => value.toISOString()
+            })
+        ).toBe('1970-01-01T00:00:00.000Z');
+        expect(await typeSwitchAsync('x', { string: async ({ wat }: any) => await wat(1), wat: 'W-RAW' } as any)).toBe('W-RAW');
     });
 
     // Nested helpers for the remaining case kinds.
@@ -287,10 +328,15 @@ describe('Type Switch Checking', () => {
                 string: async ({ array, object, function: functionHelper }) => [
                     await array([1]),
                     await object({ z: 1 }),
+                    // 0007: the helper ROUTES the forwarded value by its own type,
+                    // so a sync arrow matches the declared `function` key...
+                    await functionHelper(() => 'called'),
+                    // ...while an async function resolves to 'asyncfunction', which
+                    // is undeclared here (and there is no default) -> undefined
                     await functionHelper(async () => 'called')
                 ]
             })
-        ).toStrictEqual(['ARR:[1]', 'OBJ:{"z":1}', 'FN:called']);
+        ).toStrictEqual(['ARR:[1]', 'OBJ:{"z":1}', 'FN:called', undefined]);
 
         expect(
             await typeSwitchAsync('x', {
@@ -300,9 +346,11 @@ describe('Type Switch Checking', () => {
         ).toBe('DEF:"via-default"');
     });
 
-    // Helpers only exist for declared keys, so referencing an absent case rejects.
-    test('rejects when delegating to a case key that was never declared', async () => {
-        await expect(typeSwitchAsync('x', { string: ({ number }: any) => number(5) })).rejects.toThrow(TypeError);
+    // 0007 proposal 1: undeclared canonical names resolve through `default`
+    // (or undefined) instead of rejecting; the non-canonical `default` key is
+    // still absent when undeclared.
+    test('undeclared canonical helpers resolve instead of rejecting; absent default key still rejects', async () => {
+        expect(await typeSwitchAsync('x', { string: ({ number }: any) => number(5) })).toBeUndefined();
         await expect(typeSwitchAsync('x', { string: (args: any) => args.default(1) })).rejects.toThrow(
             /is not a function/
         );
@@ -312,12 +360,12 @@ describe('Type Switch Checking', () => {
 /**
  * Perf-wave contract pins for the async dispatcher.
  *
- * Mirrors the sync contract: the args object is built eagerly (one ASYNC closure
- * per own enumerable case key, `value` first), the nested helpers still return
- * promises, and a non-callable nested case still rejects with the exact
- * `caseHandler is not a function` TypeError. Verified byte-for-byte against the
- * previous async implementation by the 480-check legacy/current fingerprint parity
- * run and the cumulative mutation probes from that same verification.
+ * Mirrors the sync contract: the args object is built eagerly (`value` and
+ * `parentValue` first, then the eight canonical helper closures, then one per
+ * remaining declared key), the nested helpers still return promises, and a
+ * non-callable case value - nested or top-level - comes back raw (0007
+ * proposal 4) instead of rejecting with the old `caseHandler is not a function`
+ * TypeError.
  */
 describe('Type Switch Async Args Shape And Dispatch Side Effects', () => {
     test('Awaited handler receives the same eager args shape', async () => {
@@ -330,12 +378,23 @@ describe('Type Switch Async Args Shape And Dispatch Side Effects', () => {
             string: () => 's'
         } as any);
 
-        expect(Object.keys(args)).toEqual(['value', 'number', 'string']);
+        expect(Object.keys(args)).toEqual(CANONICAL_KEYS);
         expect(Object.getOwnPropertySymbols(args)).toEqual([]);
-        expect({ ...args }).toEqual({ value: 42, number: expect.any(Function), string: expect.any(Function) });
+        expect({ ...args }).toStrictEqual({
+            value: 42,
+            parentValue: undefined,
+            string: expect.any(Function),
+            number: expect.any(Function),
+            boolean: expect.any(Function),
+            object: expect.any(Function),
+            array: expect.any(Function),
+            function: expect.any(Function),
+            undefined: expect.any(Function),
+            null: expect.any(Function)
+        });
     });
 
-    test('Integer case keys enumerate first, then value, then the declared case order', async () => {
+    test('Integer extra case keys sort first (JS object key order), then canonical, then the rest in cases order', async () => {
         class a {}
 
         const keys = await typeSwitchAsync(new a(), {
@@ -345,7 +404,9 @@ describe('Type Switch Async Args Shape And Dispatch Side Effects', () => {
             B: () => 'b'
         } as any);
 
-        expect(keys).toEqual(['2', 'value', 'a', 'string', 'B']);
+        // '2' is an array-index-like key: JS enumerates integer keys before string
+        // keys regardless of insertion order
+        expect(keys).toEqual(['2', ...CANONICAL_KEYS, 'a', 'B']);
     });
 
     test('Nested helpers still return promises and resolve to the delegated result', async () => {
@@ -363,12 +424,12 @@ describe('Type Switch Async Args Shape And Dispatch Side Effects', () => {
         expect(await delegated).toBe('s=x');
     });
 
-    test('A non-callable nested case rejects with the caseHandler TypeError', async () => {
-        await expect(typeSwitchAsync(42, { number: (args: any) => args.string('x'), string: 'static' } as any)).rejects.toThrow('caseHandler is not a function');
+    test('A static case value delegated to resolves raw (0007 proposal 4)', async () => {
+        expect(await typeSwitchAsync(42, { number: (args: any) => args.string('x'), string: 'static' } as any)).toBe('static');
     });
 
-    test('A nullish nested case value resolves to undefined', async () => {
-        expect(await typeSwitchAsync(42, { number: (args: any) => args.date(), date: null } as any)).toBeUndefined();
+    test('A nullish extra case value resolves raw through the helper (top-level rule)', async () => {
+        expect(await typeSwitchAsync(42, { number: (args: any) => args.date(), date: null } as any)).toBeNull();
     });
 
     test('A static case reads only the matched case value and never builds args', async () => {
@@ -390,6 +451,6 @@ describe('Type Switch Async Args Shape And Dispatch Side Effects', () => {
 
     test('Handlers may delete and add args members; added keys enumerate last', async () => {
         expect(await typeSwitchAsync(42, { number: async (args: any) => { delete args.string; return ['string' in args, typeof args.string]; }, string: () => 's' } as any)).toEqual([false, 'undefined']);
-        expect(await typeSwitchAsync(42, { number: async (args: any) => { args.extra = 'E'; return Object.keys(args); }, string: () => 's' } as any)).toEqual(['value', 'number', 'string', 'extra']);
+        expect(await typeSwitchAsync(42, { number: async (args: any) => { args.extra = 'E'; return Object.keys(args); }, string: () => 's' } as any)).toEqual([...CANONICAL_KEYS, 'extra']);
     });
 });

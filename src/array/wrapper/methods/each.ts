@@ -31,6 +31,12 @@ type EachFunction = (params: Params, callback: Callback) => any;
  * Iterates over the wrapped array, invoking the callback only for elements
  * that pass all configured filter predicates.
  *
+ * Break rule (0005 item 4): only an explicit `false` return from the callback
+ * stops the iteration. Any other return value — a number from `Array#push`,
+ * a string, an object — is ignored, so the idiomatic `.each(d => seen.push(d.value))`
+ * visits every filtered element. (`false` still short-circuits, preserving the
+ * documented "can break prematurely" contract.)
+ *
  * @param params - The wrapper parameter object.
  * @param callback - The function to invoke for each matching element.
  * @returns The wrapper instance for chaining.
@@ -52,7 +58,11 @@ export const eachFunction: EachFunction = (params, callback) => {
 
     arrayEach(element, (data) => {
         if (valueSelected(data)) {
-            return callback(data);
+            const result = callback(data);
+            // Only the explicit `false` sentinel breaks the loop; forwarding any
+            // other callback return into arrayEach's short-circuit made push-style
+            // callbacks visit a single element (0005 gap 6).
+            if (result === false) return result;
         }
     });
 

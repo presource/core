@@ -2,37 +2,48 @@
  * Async task runner.
  *
  * Allows appending multiple async callbacks and then processing them
- * concurrently. Tasks that return `false` are automatically retried;
- * tasks returning anything else are considered successful. An optional
- * `shouldContinue` guard can halt the entire run early.
+ * concurrently. Tasks that return `false` — or whose callback rejects — are
+ * automatically retried; tasks returning anything else are considered
+ * successful. Retries are bounded by {@link MAX_RETRIES}: a task that fails
+ * that many passes is marked permanently failed (`pending` cleared,
+ * `completed` left `false`) instead of looping forever. An optional
+ * `shouldContinue` guard can halt the entire run early — returning `false` or
+ * rejecting (a guard rejection kills the run and never escapes as an
+ * `unhandledRejection`).
  */
 
 /** Optional input provided to {@link ScriptAsync.process}. */
 type Input = {
     /**
-     * Called after each successfully-completed task. Returning `false` kills the run:
-     * `process` resolves immediately and the tasks that never started stay flagged
-     * `pending` (nothing marks them skipped or failed).
+     * Called after each successfully-completed task. Returning `false` — or rejecting /
+     * throwing synchronously — kills the run: `process` resolves immediately and the
+     * tasks that never started stay flagged `pending` (nothing marks them skipped or
+     * failed). A guard failure is never retried (the guard is a control signal, not a
+     * task pass) and never escapes as an `unhandledRejection`.
      */
     shouldContinue?: () => Promise<boolean>;
 };
 
-// TODO: pending - Configs type is {} (unused). Remove or implement. `configs` is still
-// part of the exported `ScriptAsync` signature and its `@param` below, and the parameter is
-// never read anywhere in the body, so removing it is a public-surface change (docs/issues/0011, P3).
-/** Configuration object for the async runner (reserved for future use). */
-type Configs = {};
+// The former unused `configs: {}` parameter and its `Configs` type were removed
+// (docs/issues/0011 P3, resolved here per the 0011 suggestion "Remove the
+// parameter or implement it"): the parameter was never read, and every call site
+// in the workspace invokes `scriptAsync()` with no arguments.
 
-/** A single async task callback. Return `false` to signal a retry. */
+/** Retry bound (docs/issues/0001): the number of failed passes a task may take
+ * before it is marked permanently failed. A pass fails when the callback
+ * returns `false` OR rejects; the count includes the initial pass, so a task
+ * that never succeeds runs exactly {@link MAX_RETRIES} times. */
+const MAX_RETRIES = 5;
+
+/** A single async task callback. Return `false` (or reject) to signal a retry. */
 type Callback = () => Promise<boolean | void>;
 
 /**
  * Signature for {@link scriptAsync}.
  *
- * @param configs - Reserved configuration object.
  * @returns A handler with `append` and `process` methods.
  */
-export type ScriptAsync = (configs?: Configs) => {
+export type ScriptAsync = () => {
     /** Append a callback to the task queue; returns the handler for chaining. */
     append: (callback: Callback) => ReturnType<ScriptAsync>;
     /** Start (or restart) execution of all pending tasks. */
@@ -43,13 +54,15 @@ export type ScriptAsync = (configs?: Configs) => {
 type Task = {
     callback: Callback;
     flags: {
-        /** `true` while the task has not yet succeeded. */
+        /** `true` while the task is still in play. Cleared on success AND when the
+         * retry bound is exhausted (a permanently failed task also reads `false`
+         * here — `completed` is the flag that tells the two apart). */
         pending: boolean;
         /** `true` once the task has completed successfully. */
         completed: boolean;
     };
     counter: {
-        /** Number of retry attempts so far. */
+        /** Number of failed passes so far (initial pass + retries). */
         retries: number;
     };
 };
@@ -57,15 +70,17 @@ type Task = {
 /**
  * Create an async task runner that executes appended callbacks concurrently.
  *
- * Tasks are started in parallel. If a task returns `false` it is
+ * Tasks are started in parallel. If a task returns `false` — or rejects — it is
  * rescheduled (after yielding to the event loop) so other tasks can
- * make progress. The `process` call resolves when all tasks have
- * succeeded or the process is killed via `shouldContinue`.
+ * make progress, up to {@link MAX_RETRIES} passes; past the bound the task is
+ * marked permanently failed and drops out of the pending set. The `process`
+ * call resolves when every task has settled (succeeded, permanently failed, or
+ * the run was killed via `shouldContinue`); rejections never escape as
+ * `unhandledRejection` and never wedge the drain (docs/issues/0001).
  *
- * @param configs - Configuration object (currently unused).
  * @returns A handler with `append` and `process`.
  */
-export const scriptAsync: ScriptAsync = (configs = {}) => {
+export const scriptAsync: ScriptAsync = () => {
     const tasks: Task[] = [];
 
     const handler: ReturnType<ScriptAsync> = {
@@ -105,10 +120,35 @@ export const scriptAsync: ScriptAsync = (configs = {}) => {
 
             /** Execute a single task, handling success / retry / kill logic. */
             const runTask = async (task: Task): Promise<void> => {
-                if (killed || !task.flags.pending) return;
+                // A killed run settles eagerly at its kill site (`notifyDrained`),
+                // so this bare return cannot strand the drain signal. This is also
+                // the ONLY killed check on retry re-entry: the retry path below
+                // invokes `runTask` unconditionally, so a run killed while a retry
+                // timer was pending stops here — before `running++`, before the
+                // callback, and without touching the drain bookkeeping.
+                if (killed) return;
+
+                // Stale re-entry (the task already settled under another `process()`
+                // pass): the drain signal of THIS frame still has to be checked —
+                // this re-entry may be the only outstanding work left, and skipping
+                // the check is what used to hang the frame forever (docs/issues/0001).
+                if (!task.flags.pending) {
+                    checkDrained();
+                    return;
+                }
 
                 running++;
-                const success = await task.callback();
+                // A rejection is treated exactly like an explicit `false` retry
+                // signal. Without this guard the escaping rejection skipped
+                // `running--` and `checkDrained`, hung `process()` on
+                // `await drained`, and surfaced only as an `unhandledRejection`
+                // (docs/issues/0001).
+                let success: boolean | void;
+                try {
+                    success = await task.callback();
+                } catch {
+                    success = false;
+                }
                 running--;
 
                 if (killed) return;
@@ -122,7 +162,19 @@ export const scriptAsync: ScriptAsync = (configs = {}) => {
                     let keepGoing = true;
 
                     if (input?.shouldContinue) {
-                        keepGoing = await input.shouldContinue();
+                        // The last unguarded await of `runTask`: an escaping guard
+                        // rejection skips `checkDrained` and surfaces through kickoff's
+                        // discarded promises — an `unhandledRejection`, plus a wedged
+                        // drain when this is the only outstanding task (docs/issues/0001
+                        // model). Guard failure is treated as stop — the exact effect of
+                        // an explicit `false` — because the guard is a control signal,
+                        // not a task pass: no retry, no escape. The call sits INSIDE the
+                        // try so a synchronous throw takes the same stop path.
+                        try {
+                            keepGoing = await input.shouldContinue();
+                        } catch {
+                            keepGoing = false;
+                        }
                     }
 
                     if (!keepGoing) {
@@ -131,20 +183,29 @@ export const scriptAsync: ScriptAsync = (configs = {}) => {
                         return;
                     }
                 } else {
-                    // Retry: reschedule this task after other pending tasks have had a chance to run
                     task.counter.retries++;
-                    // Yield to the event loop so other tasks can progress before we retry
-                    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-                    if (!killed) {
-                        // TODO: pending - BUG (docs/issues/0001): the retry call is
-                        // fire-and-forget and its promise is discarded, and `runTask` has no
-                        // try/catch, so a rejection inside a retried task is reported nowhere:
-                        // `running` is never decremented for that attempt, the drain counter
-                        // never reaches zero, `process()` hangs on `await drained`, and the
-                        // failure surfaces only as an `unhandledRejection`.
-                        runTask(task); // fire-and-forget retry
+
+                    if (task.counter.retries >= MAX_RETRIES) {
+                        // Retry bound reached: mark the task permanently failed and
+                        // drop it from the pending set so the run drains instead of
+                        // looping forever (docs/issues/0001). `completed` stays false
+                        // — the failure is observable as "never re-runs, never
+                        // completed".
+                        task.flags.pending = false;
+                    } else {
+                        // Yield to the event loop so other tasks can progress before we retry
+                        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+                        // Awaited retry: the retried pass runs through this same guarded
+                        // bookkeeping, so an error on the retry path lands in this frame
+                        // instead of escaping as an unhandled rejection
+                        // (docs/issues/0001, former fire-and-forget TODO). The retry is
+                        // invoked unconditionally — a kill that landed while this timer
+                        // was pending is caught by the top-of-function `killed` entry
+                        // guard, which is the single killed check on re-entry (the
+                        // retry pass runs no callback and moves no counters in that case,
+                        // exactly as the old pre-call `!killed` gate did).
+                        await runTask(task);
                     }
-                    return;
                 }
 
                 checkDrained();

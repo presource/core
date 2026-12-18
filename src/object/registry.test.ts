@@ -43,15 +43,19 @@ describe('Testing Object Registry', () => {
         expect(store).toStrictEqual({ a: 1, b: 2, c: 3 });
     });
 
-    test('An explicit undefined value means get, not set', () => {
+    test('An explicit undefined second argument is a WRITE, not a get', () => {
         const store: any = { known: 'original' };
         const reg = objectRegistry(store);
 
-        // `value === undefined` is the get signal, even when the argument is passed explicitly
-        expect(reg('known', undefined)).toBe('original');
-        expect(reg('missing', undefined)).toBeUndefined();
-        expect(store).toStrictEqual({ known: 'original' });
-        expect(Object.keys(store)).toStrictEqual(['known']);
+        // Argument count decides (issue 0010 registry-row): two arguments means write, so
+        // `undefined` is now storable and a read of a stored undefined still answers undefined.
+        expect(reg('known', undefined)).toBe(reg);
+        expect(reg('fresh', undefined)).toBe(reg);
+        expect(store).toStrictEqual({ known: undefined, fresh: undefined });
+        expect(Object.keys(store)).toStrictEqual(['known', 'fresh']);
+        // A single argument remains the read signal
+        expect(reg('known')).toBeUndefined();
+        expect(reg('missing')).toBeUndefined();
     });
 
     test('Null is stored as a real value', () => {

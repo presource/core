@@ -22,9 +22,9 @@ import { randomFunction } from './methods/random';
  * Parameter object passed to every wrapper method.
  *
  * Contains the wrapper factory, the underlying array element, filter config,
- * and the proxy instance. The `w`/`e`/`c`/`i` shorthands declared below are part of the
- * type only: the get trap builds the params object with the long names alone, so a method
- * always reads `undefined` from the shorthands.
+ * and the proxy instance. The `w`/`e`/`c`/`i` shorthands declared below ARE
+ * populated by the get trap alongside the long names (0005 item 5), so custom
+ * extension callbacks may read either spelling.
  */
 export type Params = {
     /** The wrapper factory function used to create new wrapper instances. */
@@ -51,19 +51,19 @@ export type Params = {
  * Keys are method names; values are functions that receive a Params object
  * augmented with an `args` array and return any value.
  */
-type ExtendList<T extends ExtendList<T>> = { [key: string]: ExtendFunction<T> };
+export type ExtendList<T extends ExtendList<T>> = { [key: string]: ExtendFunction<T> };
 
 /**
  * A custom extension method handler.
  * Receives the wrapper params plus the arguments passed at call time.
  */
-type ExtendFunction<T extends ExtendList<T>> = (params: Params & { args: any[] }) => any;
+export type ExtendFunction<T extends ExtendList<T>> = (params: Params & { args: any[] }) => any;
 
 /**
  * The factory function produced by `arrayWrapper`.
  * Accepts an array and optional config, and returns a proxied wrapper instance.
  */
-type WrapperFunction<T extends ExtendList<T>> = (element: any[], config?: Params['config']) => Returned<T>;
+export type WrapperFunction<T extends ExtendList<T>> = (element: any[], config?: Params['config']) => Returned<T>;
 
 /**
  * The return type of a wrapper instance.
@@ -71,7 +71,7 @@ type WrapperFunction<T extends ExtendList<T>> = (element: any[], config?: Params
  * Combines dynamic extension methods (from generic T) with the built-in
  * wrapper methods: get, keys, is, count, random, each, remove, select, retain.
  */
-type Returned<T extends ExtendList<T>> = {
+export type Returned<T extends ExtendList<T>> = {
     // Dynamic methods from extension map T
     [key in keyof T]: {
         (): Returned<T>;
@@ -79,9 +79,8 @@ type Returned<T extends ExtendList<T>> = {
     };
 } & {
     /**
-     * Invoking the instance runs the placeholder target, so the call yields `null` — it does
-     * NOT hand back the wrapped array (pinned by "the instance is a callable proxy backed by
-     * the placeholder handler" in src/array/wrapper/index.test.ts).
+     * Invoking the instance hands back the wrapped array: the Proxy target returns
+     * `element`, so a call is the "unwrap" operation (pinned in src/array/wrapper/index.test.ts).
      */
     (): any;
     /** Count matching elements, optionally filtered by type. */
@@ -105,6 +104,11 @@ type Returned<T extends ExtendList<T>> = {
 /**
  * The signature of the `arrayWrapper` factory.
  * Accepts an optional extension method map and returns a wrapper factory function.
+ *
+ * Kept PRIVATE on purpose: the root barrel `export *`s both './array' and './type',
+ * and the type module already publishes a `Structure` — exporting this one too
+ * would make the root ambiguous (TS2308). 0011's wrapper-types row asks for
+ * ExtendList/ExtendFunction/Returned at minimum, all of which are exported.
  */
 type Structure = (callbacks?: any) => (element: any[], config?: any) => any;
 
@@ -119,22 +123,28 @@ type Structure = (callbacks?: any) => (element: any[], config?: any) => any;
  */
 export const arrayWrapper: Structure = (callbacks: any = {}) => {
     const wrapper = (element: any[], config = {}) => {
-        // Placeholder handler for advanced usage (not yet implemented). It is the Proxy *target*,
-        // so `instance()` is callable but always yields `null` — the apply path never reaches
-        // the array. Method reads do not go through it (they resolve from the get trap below).
+        // The Proxy *target*: it returns the wrapped array, so calling the instance
+        // is the "unwrap" operation (0005 item 5 — it used to be a `null` placeholder).
+        // Method reads do not go through it (they resolve from the get trap below).
         const handler = () => {
-            return null;
+            return element;
         };
 
         // Create a proxy that intercepts property access to expose wrapper methods
         const instance = objectProxy(handler, {
             get: ({ k }) => {
-                // Build the params object shared across all method calls
+                // Build the params object shared across all method calls. The
+                // `w`/`e`/`c`/`i` keys mirror the long names — the Params type has
+                // always advertised them, and the get trap now populates them (0005 item 5).
                 const params: any = {
                     wrapper,
                     element,
                     config,
-                    instance
+                    instance,
+                    w: wrapper,
+                    e: element,
+                    c: config,
+                    i: instance
                 };
 
                 // Built-in wrapper methods mapped to their implementations

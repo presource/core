@@ -56,9 +56,12 @@ import { isObject } from '../is';
  *          (not a copy); otherwise it is whichever side wins, so the result can share leaves
  *          with both inputs — see the note on `jsonUpdate`.
  */
-// TODO: pending - BUG: jsonUpdate merges in place instead of cloning first: the primary
-// object/array is mutated and handed back, and keys/elements the secondary introduces are
-// assigned by reference, so the result can share leaves with both inputs.
+// Decided contract (issue 0010 row 2, resolved 2026-12-18): jsonUpdate merges IN PLACE. The
+// primary object/array is mutated and handed back, and keys/elements the secondary introduces
+// are assigned by reference, so the result can share leaves with both inputs. This is the
+// documented promise of the `@returns` above — kept deliberately (clone-then-merge was
+// considered and rejected: it would change the identity contract on a hot path for every
+// caller). Traceability marker for the decision, not open work.
 export const jsonUpdate = (primaryObject: any, secondaryObject: any) => {
   // Fast path for identical values: the same reference, or a `===`-equal primitive pair
   // such as `0`/`-0`. The previous implementation had no guard here — its `else` branch ALWAYS returned the

@@ -17,24 +17,28 @@ type Curried<F> = F extends (first: infer A, ...rest: infer Rest) => infer R
 
 /**
  * Converts `fn` into a curried function. Each invocation accumulates arguments.
- * When the total number of provided arguments matches `fn.length` (the original
- * parameter count), the original function is executed. Otherwise, a new
- * partially-applied function is returned.
+ * When the number of provided arguments REACHES `fn.length` (the original parameter
+ * count), the original function is executed with every provided argument; otherwise a
+ * new partially-applied function is returned.
+ *
+ * The gate is `>=`, not `===` (docs/issues/0011 P3): over-applied calls fire with all
+ * arguments passed through, and targets whose `fn.length` is smaller than the declared
+ * parameter list (rest / defaulted parameters) are curriable instead of stuck
+ * re-binding forever.
  *
  * @param fn - The function to curry.
  * @returns A curried version of `fn` that accepts arguments one or more at a time.
  */
 export const functionCurry = <F extends (...args: any[]) => any>(fn: F): Curried<F> => {
     const curried = (...args: any[]): any => {
-        // TODO: pending - `fn.length` ignores rest parameters and default-valued parameters, and
-        // the gate below is exact equality, so a `(...rest)` target (arity 0) only fires on a
-        // bare zero-argument call and an over-applied call never fires at all — such functions
-        // are effectively uncurriable (docs/issues/0011, P3).
-        // If not all arguments provided yet, return a new partially-applied function
-        if (fn.length !== args.length) {
-            return curried.bind(null, ...args);
+        // Enough arguments provided (full arity OR over-application) — fire through with
+        // every argument; `fn.length` ignores rest/defaulted parameters, so the `>=`
+        // comparison is what keeps those targets callable at all (docs/issues/0011 P3).
+        if (args.length >= fn.length) {
+            return fn(...args);
         }
-        return fn(...args);
+        // Not all arguments provided yet, return a new partially-applied function
+        return curried.bind(null, ...args);
     };
     return curried as Curried<F>;
 };

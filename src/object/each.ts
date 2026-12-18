@@ -6,6 +6,8 @@
  * Iteration short-circuits when the callback returns a non-undefined value.
  */
 
+import { isInvalid } from '../is';
+
 /** Arguments passed to the `each` callback. */
 type Arguments<T, K extends keyof T> = {
     /** Snapshot of the object's own keys (`Object.keys`, taken once before iteration).
@@ -32,15 +34,26 @@ type Callback<T, K extends keyof T> = (args: Arguments<T, K>) => any;
 
 type Structure = <T extends {}, K extends keyof T>(object: T, callback: Callback<T, K>) => any;
 
+/** Signature of the shared params builder, extended with the calling function's name. */
+type ParamsStructure = <T extends {}, K extends keyof T>(object: T, callback: Callback<T, K>, name?: string) => any;
+
 /**
  * Builds the shared mutable parameter object used by both sync and async `each` loops.
  *
  * @param object - The object to iterate.
  * @param callback - The per-property callback.
+ * @param name - The calling function's name, used in the nullish guard's error message.
  * @returns The shared, mutable parameter object both `each` loops write into between
  *          callback invocations.
+ * @throws {TypeError} `<name>: object is null or undefined` for a nullish `object` — a named
+ *          guard replacing the engine's `Object.keys` message, so callers and tests can match
+ *          stable text instead of an engine string.
  */
-const getParams: Structure = (object, callback) => {
+const getParams: ParamsStructure = (object, callback, name = 'objectEach') => {
+    // Nullish guard: `Object.keys(null)` used to throw the engine's own message; the named
+    // TypeError below says which helper rejected the input.
+    if (isInvalid(object)) throw new TypeError(`${name}: object is null or undefined`);
+
     const array = Object.keys(object);
     const params = {
         array,
@@ -64,9 +77,10 @@ const getParams: Structure = (object, callback) => {
  * @param object - The object to iterate.
  * @param callback - Invoked for each property. Return non-undefined to break.
  * @returns The last callback return value, or `undefined` if none broke the loop.
+ * @throws {TypeError} `objectEach: object is null or undefined` for a nullish object.
  */
 export const objectEach: Structure = (object, callback) => {
-    const params = getParams(object, callback);
+    const params = getParams(object, callback, 'objectEach');
     // One shared params object drives the loop, so the callback sees index/value/length
     for (; params.index < params.length; params.index++) {
         params.key = params.array[params.index];
@@ -87,9 +101,11 @@ export const objectEach: Structure = (object, callback) => {
  * @param object - The object to iterate.
  * @param callback - Invoked (awaited) for each property. Return non-undefined to break.
  * @returns The last callback return value, or `undefined` if none broke the loop.
+ * @throws {TypeError} `objectEachAsync: object is null or undefined` for a nullish object
+ *          (surfaced as a rejected promise).
  */
 export const objectEachAsync: Structure = async (object, callback) => {
-    const params = getParams(object, callback);
+    const params = getParams(object, callback, 'objectEachAsync');
     for (; params.index < params.length; params.index++) {
         params.key = params.array[params.index];
         params.value = params.object[params.key];

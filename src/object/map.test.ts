@@ -262,7 +262,7 @@ describe('Object Map Keys Function', () => {
         expect(calls).toBe(0);
     });
 
-    test('null source throws from the underlying Object.keys call', () => {
-        expect(() => objectMapKeys(null as any, () => 'x')).toThrow('Cannot convert undefined or null to object');
+    test('null source throws the named objectEach guard', () => {
+        expect(() => objectMapKeys(null as any, () => 'x')).toThrow('objectEach: object is null or undefined');
     });
 });

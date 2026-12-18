@@ -174,10 +174,12 @@ describe('Object Each', () => {
         expect(calls).toBe(0);
     });
 
-    test('null and undefined inputs throw from Object.keys', () => {
+    test('null and undefined inputs throw the named guard message', () => {
+        // Issue 0010 row 11: the engine's `Object.keys` TypeError was replaced by an explicit
+        // `isInvalid` guard with a message naming the helper.
         expect(() => objectEach(null as any, () => undefined)).toThrow(TypeError);
-        expect(() => objectEach(null as any, () => undefined)).toThrow('Cannot convert undefined or null to object');
-        expect(() => objectEach(undefined as any, () => undefined)).toThrow('Cannot convert undefined or null to object');
+        expect(() => objectEach(null as any, () => undefined)).toThrow('objectEach: object is null or undefined');
+        expect(() => objectEach(undefined as any, () => undefined)).toThrow('objectEach: object is null or undefined');
     });
 
     test('number primitives iterate zero keys while string primitives iterate their indexes', () => {
@@ -371,10 +373,10 @@ describe('Object each Async', () => {
         expect(calls).toBe(0);
     });
 
-    test('async null input rejects with the same Object.keys error', async () => {
+    test('async null input rejects with the named guard message', async () => {
         await expect(objectEachAsync(null as any, async () => undefined)).rejects.toThrow(TypeError);
         await expect(objectEachAsync(null as any, async () => undefined)).rejects.toThrow(
-            'Cannot convert undefined or null to object'
+            'objectEachAsync: object is null or undefined'
         );
     });
 

@@ -12,18 +12,22 @@ import { Params } from '..';
 type RandomFunction = (params: Params) => any;
 
 /**
- * Returns a single randomly chosen element from the wrapped array.
+ * Returns a single randomly chosen element from the FILTERED view.
  *
- * Uses uniform random selection across all indexes.
- * Empty arrays yield `undefined` because `element[0]` is absent — callers of a
- * potentially empty wrapper must null-check the result.
+ * Draws through `instance.get()` so an active `select` filter narrows the draw —
+ * the single filter policy every sibling read (count/keys/get) already uses
+ * (0005 item 3; the old raw-`element` read ignored the filter). Exactly one
+ * `Math.random()` draw per call, uniform across the filtered population.
+ * An empty (or fully filtered-out) population yields `undefined` because
+ * `elements[0]` is absent — callers must null-check the result.
  *
  * @param params - The wrapper parameter object.
- * @returns A random element from the underlying array.
+ * @returns A random element from the filtered view of the underlying array.
  */
 export const randomFunction: RandomFunction = (params) => {
-    const { element } = params;
-    const index = Math.floor(Math.random() * element.length);
+    // Filtered view: one pass through keys/each, so select() predicates apply
+    const elements = params.instance.get();
+    const index = Math.floor(Math.random() * elements.length);
 
-    return element[index];
+    return elements[index];
 };

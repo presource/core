@@ -18,7 +18,7 @@ type Arguments<T> = {
     key: string;
     /** The underlying object being proxied. */
     object: T;
-    /** The proxy trap that fired: `"get"` or `"set"`. */
+    /** The proxy trap that fired: `"get"`, `"set"` or `"delete"`. */
     method: string;
     /** Short-hand alias for `object`. */
     o: T;
@@ -30,20 +30,33 @@ type Arguments<T> = {
     m: string;
 };
 
-/** Optional get/set interceptors for the proxy. */
+/** Optional get/set/delete interceptors for the proxy. */
 type Triggers<T> = {
     /** Invoked on property read. Return a value to override the default. */
     get?: (args: Arguments<T>) => any;
-    /** Invoked on property write. Return `false` to prevent the assignment. */
-    set?: (args: Arguments<T>) => void | boolean;
+    /**
+     * Invoked on property write. The return value decides what happens to the assignment:
+     * - `false`: veto — the trap returns false and the strict-mode assignment throws.
+     * - `true`: accept — the ordinary assignment (`object[key] = value`) is performed.
+     * - `null`/`undefined`: accept WITHOUT the default assignment (the trigger owns the write).
+     * - any other (non-boolean) value: that value is assigned instead (`object[key] = result`),
+     *   which is what a "spy and rewrite" trigger wants.
+     */
+    set?: (args: Arguments<T>) => any;
+    /**
+     * Invoked on property delete. Return `false` to veto (the trap returns false and the
+     * strict-mode `delete` throws); anything else lets the deletion proceed on the target.
+     */
+    delete?: (args: Arguments<T>) => any;
 };
 
 /**
- * Wraps an object in a JavaScript Proxy with configurable `get` and `set` interceptors.
+ * Wraps an object in a JavaScript Proxy with configurable `get`, `set` and `delete`
+ * interceptors.
  *
  * @typeParam T - The type of the underlying object.
  * @param item - The object to proxy.
- * @param triggers - Optional `get`/`set` trigger callbacks.
+ * @param triggers - Optional `get`/`set`/`delete` trigger callbacks.
  * @returns A Proxy instance wrapping `item`.
  */
 export const objectProxy = <T extends { [key: string]: any }>(item: T, triggers: Triggers<T>): T => {
@@ -108,12 +121,54 @@ export const objectProxy = <T extends { [key: string]: any }>(item: T, triggers:
                 m: method
             };
 
-            // Run the trigger; its return value decides whether the write is accepted
+            // Run the trigger; its return value decides what happens to the assignment.
             const result = callback(params);
-            // A nullish callback result means "no opinion", so the assignment proceeds (true).
-            // Anything the callback returns explicitly is used as-is, which is how a trigger
-            // can veto the write by returning `false`.
-            return isInvalid(result) ? (true as any) : result;
+            // An explicit `false` vetoes the write: the trap reports failure and the
+            // strict-mode assignment throws. This is the documented veto channel.
+            if (result === false) return false;
+            // Nullish means "no opinion": accept without a default assignment — the trigger
+            // owns the write (or deliberately drops it). This is the historical contract
+            // every in-repo trigger (alias, observe, dataList) relies on.
+            if (isInvalid(result)) return true;
+            // `true` accepts AND performs the ordinary assignment.
+            if (result === true) {
+                (object as any)[strKey] = value;
+                return true;
+            }
+            // Any other non-boolean return is the value to assign ("spy and rewrite").
+            (object as any)[strKey] = result;
+            return true;
+        },
+
+        // delete trap
+        deleteProperty: (object: T, key: string | symbol) => {
+            const strKey = key as string;
+            // The delete trigger is read per access for the same reason as in the other traps
+            const callback = triggers.delete;
+
+            // No interceptor: perform the ordinary deletion, with no params object
+            if (!callback) return Reflect.deleteProperty(object, key);
+
+            const method = 'delete';
+            // The stored value, read before the trigger is given control
+            const value = (object as any)[strKey];
+            // Fresh params per access, same contract as in the `get`/`set` traps above
+            const params: any = {
+                key: strKey,
+                value,
+                object,
+                method,
+
+                k: strKey,
+                v: value,
+                o: object,
+                m: method
+            };
+
+            // Run the trigger; only an explicit `false` vetoes, anything else deletes
+            const result = callback(params);
+            if (result === false) return false;
+            return Reflect.deleteProperty(object, key);
         }
     });
 };

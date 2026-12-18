@@ -24,14 +24,13 @@ describe('While Loop (Basic)', () => {
             if (count === 3) return 'break';
         });
         expect(count).toBe(3);
-        expect(result).toBe(undefined);
+        // The breaking value is stored before the break test, so it IS returned (0004 fix)
+        expect(result).toBe('break');
     });
 
-    // CONTRACT (the subtle one): `loopWhile` returns `params.result`, and the
-    // `break` at src/loop/while.ts:73 happens BEFORE the `params.result = result`
-    // assignment (src/loop/while.ts:77). So the break value is never stored and never returned — on the
-    // very first pass the returned value is still the initial `undefined`.
-    test('Breaking on the first pass returns undefined, not the break value', () => {
+    // CONTRACT (docs/issues/0004 fix): `params.result` is assigned BEFORE the break test
+    // (src/loop/while.ts — for.ts ordering), so even a first-pass break returns its value.
+    test('Breaking on the first pass returns the break value', () => {
         let passes = 0;
 
         const result = loopWhile(
@@ -43,33 +42,40 @@ describe('While Loop (Basic)', () => {
         );
 
         expect(passes).toBe(1);
-        expect(result).toBeUndefined();
+        expect(result).toBe('halted');
     });
 
-    // CONTRACT: the returned value is the PREVIOUS pass' result, never the break
-    // value. Only `undefined` can ever be stored (a defined value breaks), so
-    // `loopWhile` always returns undefined in practice.
-    test('Breaking on a later pass returns the previous result (always undefined)', () => {
+    // CONTRACT: the returned value comes from the BREAKING iteration; `count` freezes at
+    // the breaking pass (it only advances on continuing passes). Multi-iteration fixture
+    // required by docs/issues/0004 "Tests to add".
+    test('Breaking on a later pass returns that pass\'s value with count frozen there', () => {
         const observed: Record<string, unknown>[] = [];
         let passes = 0;
+        let countAtBreak: number | undefined;
 
         const result = loopWhile(
             () => passes < 100,
             (params) => {
                 observed.push({ count: params.count, result: params.result });
                 passes++;
-                if (passes === 3) return 'halt';
+                if (passes === 3) {
+                    countAtBreak = params.count;
+                    return 'halt';
+                }
                 return undefined;
             },
         );
 
         expect(passes).toBe(3);
+        // A following pass never sees a defined result: every continuing pass stored `undefined`
         expect(observed).toStrictEqual([
             { count: 0, result: undefined },
             { count: 1, result: undefined },
             { count: 2, result: undefined },
         ]);
-        expect(result).toBeUndefined();
+        // count = the continuing passes before the break; the breaking pass does not advance it
+        expect(countAtBreak).toBe(2);
+        expect(result).toBe('halt');
     });
 
     // CONTRACT: the condition gates the very first pass, so a false condition
@@ -94,7 +100,7 @@ describe('While Loop (Basic)', () => {
     });
 
     // CONTRACT: both the condition and the callback receive the SAME mutable
-    // params record. Key order matches the object literal at src/loop/while.ts:62-67
+    // params record. Key order matches the object literal at src/loop/while.ts:66-71
     // (note it differs from loopUntil's insertion order).
     test('Condition and callback share one params record with the exact key set', () => {
         const conditionSnaps: Record<string, unknown>[] = [];
@@ -182,9 +188,9 @@ describe('While Loop (Basic)', () => {
         expect(conditionCalls).toBe(2);
     });
 
-    // Any defined value — including the falsy ones — breaks the loop, and none
-    // of them ever reaches the return value (see the break-before-store contract).
-    test.each([0, false, '', null] as const)('Falsy-but-defined return %p stops the loop and is not returned', (haltValue) => {
+    // Any defined value — including the falsy ones — breaks the loop AND is returned
+    // (docs/issues/0004: the store now happens before the break test).
+    test.each([0, false, '', null] as const)('Falsy-but-defined return %p stops the loop and is returned', (haltValue) => {
         let passes = 0;
         let conditionCalls = 0;
 
@@ -201,6 +207,6 @@ describe('While Loop (Basic)', () => {
 
         expect(passes).toBe(2);
         expect(conditionCalls).toBe(2);
-        expect(result).toBeUndefined();
+        expect(result).toBe(haltValue);
     });
 });

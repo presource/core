@@ -46,8 +46,9 @@ describe('Object Alias Test', () => {
 
     // ----------------------------------------------------------------------------------------
     // Edge cases. Contract source: `objectAlias` in src/object/alias.ts - the alias map is
-    // snapshotted into a prototype-less copy once per call, and `getActualKey` resolves with
-    // `aliasMap[key] || key`, on top of the get/set traps in src/object/proxy.ts.
+    // snapshotted into a prototype-less copy once per call, and `getActualKey` resolves through
+    // an OWN-KEY check (issue 0010 alias-row replaced the old `aliasMap[key] || key`), on top of
+    // the get/set traps in src/object/proxy.ts.
     // ----------------------------------------------------------------------------------------
 
     test('alias reads forward to the real key and stay live', () => {
@@ -93,20 +94,21 @@ describe('Object Alias Test', () => {
         expect(alias.notMapped).toBe('added');
     });
 
-    test('alias whose target is an empty string resolves back to the accessed key', () => {
-        // `getActualKey` uses `||`, so the falsy '' target is discarded and `key` is returned
-        const data = { existing: 'kept' };
+    test('alias whose target is an empty string addresses the empty-string property', () => {
+        // Issue 0010 alias-row: `getActualKey` now checks OWN KEYS instead of `||`, so a ''
+        // target is honored and addresses the '' property instead of degrading to identity.
+        const data: Record<string, unknown> = { existing: 'kept', '': 'empty-slot' };
         const alias = objectAlias(data, { existing: '' });
-        expect(alias.existing).toBe('kept');
+        expect(alias.existing).toBe('empty-slot');
 
         alias.existing = 'overwritten';
-        expect(data).toStrictEqual({ existing: 'overwritten' });
+        expect(data).toStrictEqual({ existing: 'kept', '': 'overwritten' });
 
-        // A brand new key with a '' target is created under the alias key itself
-        const blank = {} as Record<string, unknown>;
+        // A brand new key with a '' target writes under the '' property itself
+        const blank: Record<string, unknown> = {};
         const blankAlias = objectAlias(blank, { fresh: '' });
         blankAlias.fresh = 5;
-        expect(blank).toStrictEqual({ fresh: 5 });
+        expect(blank).toStrictEqual({ '': 5 });
     });
 
     test('alias key that shadows a real key always resolves through the map', () => {

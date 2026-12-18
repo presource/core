@@ -45,7 +45,12 @@ type Structure = <T>(value: Data, cases: Cases<T>) => any;
  * lets later matching cases run. Once any case has matched, its return value is the
  * result and the `default` fallback never runs; only a walk that matched nothing invokes
  * the fallback. Each callback receives re-loop functions for every case key, enabling
- * chained re-dispatch.
+ * chained re-dispatch. A SELF-reloop (the matched key's own helper invoked from within that
+ * case) is routed to the `default` fallback instead of recursing without a base case; with no
+ * fallback registered it yields `undefined`.
+ *
+ * Nullish `data` never throws: `objectHasKey` answers `false` for it, so every case misses
+ * and the walk falls through to the fallback (or `undefined`). Pinned in switch.test.ts.
  *
  * @param data - The object to match against.
  * @param cases - A map of keys to case callbacks, optionally with a `default`.
@@ -72,7 +77,7 @@ export const objectSwitch: Structure = (data, cases) => {
   // fallback" path returns undefined without ever handing params to caller code, so none of
   // the re-loop closures are created in that case.
   let params: any;
-  const getParams = () => {
+  const getParams = (matchedKey?: string) => {
     if (params) return params;
 
     params = {};
@@ -81,7 +86,13 @@ export const objectSwitch: Structure = (data, cases) => {
       // data, so the argument a caller passes is ignored by design. The case function is
       // captured now (not at call time) to mirror the previous eager objectMap snapshot.
       const handler = handlers[key];
-      params[key] = () => objectSwitch({ [key]: handler }, cases);
+      params[key] = () => {
+        // Self-reloop guard: the matched key re-dispatching ITSELF would rebuild the same
+        // `{ [key]: handler }` data and recurse without a base case (observed RangeError).
+        // Route it to the default fallback instead (issue 0010 row 12).
+        if (key === matchedKey) return fallback ? fallback(params) : undefined;
+        return objectSwitch({ [key]: handler }, cases);
+      };
     }
 
     return params;
@@ -103,7 +114,7 @@ export const objectSwitch: Structure = (data, cases) => {
     // fallback may still run. The walk itself stops on a defined result (below).
     triggered = true;
 
-    const currentParams = getParams();
+    const currentParams = getParams(key);
     // Updating the Params with Value and Key. `value` is written before `key` so the
     // parameter object keeps the insertion order the previous objectUpdate produced.
     currentParams.value = data[key];

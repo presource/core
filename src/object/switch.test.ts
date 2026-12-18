@@ -327,4 +327,41 @@ describe('Object Switch Functionality', () => {
         expect(Object.keys(fallbackParams)).toStrictEqual(['a']);
         expect(typeof fallbackParams.a).toBe('function');
     });
+
+    test('a self-reloop routes to the default fallback instead of overflowing the stack', () => {
+        // Issue 0010 row 12: the matched key's own reloop helper used to re-dispatch with
+        // `{ [key]: handler }` — the same data — and recurse without a base case (RangeError).
+        // It now routes to the fallback, which receives the matched params object.
+        let fallbackCalls = 0;
+        const result = objectSwitch({ a: 1 }, {
+            a: ({ a }) => {
+                // Self-reloop: case `a` invoking its OWN helper
+                return `a->${a('ignored')}`;
+            },
+            default: (params) => {
+                fallbackCalls++;
+                // The fallback sees the matched case's params (key/value present)
+                return `fallback:${params.key}:${params.value}`;
+            }
+        });
+
+        expect(fallbackCalls).toBe(1);
+        expect(result).toBe('a->fallback:a:1');
+    });
+
+    test('a self-reloop without a fallback yields undefined', () => {
+        const result = objectSwitch({ a: 1 }, {
+            a: ({ a }) => a('ignored')
+        });
+
+        expect(result).toBeUndefined();
+    });
+
+    test('nullish data never throws: every case misses and the walk falls through', () => {
+        // Issue 0010 row 11 (unpinned half): objectHasKey answers `false` for a nullish
+        // receiver, so `objectSwitch(null, {})` — and any case map — simply yields no match.
+        expect(objectSwitch(null as any, {})).toBeUndefined();
+        expect(objectSwitch(undefined as any, { a: () => 'A' })).toBeUndefined();
+        expect(objectSwitch(null as any, { a: () => 'A', default: () => 'DEF' })).toBe('DEF');
+    });
 });

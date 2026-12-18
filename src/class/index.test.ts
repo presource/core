@@ -9,9 +9,11 @@ import { classConstructor, classCreate } from '@presource/core';
  *   ./constructor -> classConstructor  (src/class/constructor.ts:24)
  *   ./create      -> classCreate       (src/class/create.ts:28)
  *
- * NOTE: the `ClassConstructor`/`ClassCreate` signature types in those files are declared
- * locally WITHOUT the `export` keyword, so they are not part of the public surface at
- * all — runtime or otherwise.
+ * NOTE: the `ClassConstructor`/`ClassCreate` signature types in those files are
+ * `export type`-ed (docs/issues/0011 P2), so they reach this barrel and the root as
+ * TYPES ONLY — they never appear in `Object.keys`, which is why the runtime surface
+ * below is still exactly the two functions. The type-level pins live in
+ * types/class-signatures.test-d.ts.
  */
 const EXPECTED_EXPORTS = ['classConstructor', 'classCreate'];
 

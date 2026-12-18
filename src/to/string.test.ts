@@ -100,16 +100,22 @@ describe('js/to/toString', () => {
     });
 
     // Math's constructor is Object, so it routes to the JSON branch instead of "[object Math]".
-    // A null-prototype object has no constructor, so typeSwitch treats it as null => 'null'.
-    test('quirks: Math serialises as an object and null-prototype objects as "null"', () => {
+    // Null-prototype objects report typeName '' (no constructor): since the 0006 option-B
+    // fix they no longer collapse onto the `null` case — the constructor-less branch in
+    // string.ts JSON-stringifies them like plain objects (they have no `.toString` to call).
+    test('quirks: Math serialises as an object and null-prototype objects as JSON', () => {
         expect(toString(Math)).toBe('{}');
-        expect(toString(Object.create(null))).toBe('null');
-        expect(toString(Object.assign(Object.create(null), { a: 1 }))).toBe('null');
+        expect(toString(Object.create(null))).toBe('{}');
+        expect(toString(Object.assign(Object.create(null), { a: 1 }))).toBe('{"a":1}');
+        // An anonymous-class instance is constructor-less too ('' name) and gets the same
+        // JSON treatment (docs/issues/0006: the shapes are indistinguishable by name)
+        expect(toString(new (class {})())).toBe('{}');
     });
 
     // ------------------------------------------------------------------
     // Multiple arguments: the dispatcher returns an ARRAY of converted values,
-    // even though the declared return type is `string` (documented quirk).
+    // which the overloaded signature now declares as `string | string[]`
+    // (docs/issues/0011 P1 — the runtime result was always an array).
     // ------------------------------------------------------------------
     test('multiple arguments return an array of converted strings', () => {
         const pair: unknown = toString(1, 2);
@@ -157,9 +163,10 @@ describe('js/to/toString', () => {
  *
  * Everything else still takes the original path and is pinned here: boxed
  * primitives keep their own `toString()`, bigint / symbol / function keep routing
- * through `typeSwitch`, objects and arrays stay JSON-stringified, and the documented
- * multi-argument quirk (the `stringSwitch` default branch maps every argument, so
- * the RESULT IS AN ARRAY even though the signature says `string`) is untouched.
+ * through `typeSwitch`, objects and arrays stay JSON-stringified, and the
+ * multi-argument result (the `stringSwitch` default branch maps every argument, so
+ * the RESULT IS AN ARRAY) is untouched — the signature now DECLARES that array via
+ * the `string | string[]` overload (docs/issues/0011 P1).
  */
 describe('toString single-scalar fast path', () => {
     test('Scalars match String() exactly', () => {
@@ -188,7 +195,7 @@ describe('toString single-scalar fast path', () => {
         expect(toString({ a: [1, { b: 2 }] })).toBe('{"a":[1,{"b":2}]}');
     });
 
-    test('The multi-argument array quirk is unchanged', () => {
+    test('The multi-argument array result is unchanged (now declared by the overload)', () => {
         expect(toString(1 as any, 2 as any)).toEqual(['1', '2']);
         expect(toString('a' as any, null as any)).toEqual(['a', 'null']);
     });

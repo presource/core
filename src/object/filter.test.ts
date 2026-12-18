@@ -152,7 +152,7 @@ describe('Usage of objectFilter', () => {
         expect(calls).toBe(0);
     });
 
-    test('null source throws from the underlying Object.keys call', () => {
-        expect(() => objectFilter(null as any, () => true)).toThrow('Cannot convert undefined or null to object');
+    test('null source throws the named objectEach guard', () => {
+        expect(() => objectFilter(null as any, () => true)).toThrow('objectEach: object is null or undefined');
     });
 });

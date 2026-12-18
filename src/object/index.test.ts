@@ -20,11 +20,12 @@ import { objectEach, objectUpdate, objectCreate } from '@presource/core';
  *   ./trigger   -> objectTrigger (trigger.ts)           ./unflatten  -> objectUnflatten (unflatten.ts)
  *   ./update    -> objectUpdate (update.ts)
  *
- * TYPE-ONLY EXPORT — pinned by this list: `ObjectConstant` (src/object/constant.ts)
- * is `export type` only AND its file is not even listed in the barrel's `export *`
- * lines, so it must NOT appear in the runtime key list below. The same applies to the
- * per-file signature types (ObjectAlias, ObjectExtract, ObjectObserve, Structure, ...).
- * Note there is no `src/object/constant.ts` re-export line to accidentally pull it in.
+ * TYPE-ONLY EXPORT — pinned by this list: `ObjectConstant` (src/object/constant.ts) is an
+ * `export type` and the barrel re-exports `./constant` for its TYPE surface only (issue 0010
+ * P3 row), so it must NOT appear in the runtime key list below — `export *` of a type-only
+ * module adds no runtime binding. The same applies to the per-file signature types
+ * (ObjectAlias, ObjectExtract, ObjectObserve, Structure, ...). Type-level reachability is
+ * asserted in types/object-constant.test-d.ts.
  */
 const EXPECTED_EXPORTS = [
     'objectAlias',
@@ -61,7 +62,8 @@ describe('object barrel (src/object/index.ts)', () => {
 
     test('ObjectConstant is type-only and absent from the runtime surface', () => {
         // Exact-key assertion above already excludes it; this explicit check documents
-        // the intent (`ObjectConstant` in src/object/constant.ts is `export type`, never re-exported).
+        // the intent (`ObjectConstant` in src/object/constant.ts is `export type`, re-exported
+        // by the barrel for type consumers only — no runtime binding ever appears).
         expect(Object.keys(objectModule).sort().includes('ObjectConstant')).toBe(false);
         expect((objectModule as any).ObjectConstant).toBeUndefined();
     });

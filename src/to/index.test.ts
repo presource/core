@@ -45,10 +45,10 @@ describe('to barrel (src/to/index.ts)', () => {
         expect(toModule.toString([1, 2])).toBe('[1,2]');
     });
 
-    test('multiple arguments currently return the mapped array (documented source bug)', () => {
-        // src/to/string.ts:54 `// TODO: pending - BUG: Returns string[] for multiple args
-        // but signature declares string` — pinned as-is so a future fix is a deliberate,
-        // visible change rather than a silent behaviour shift.
+    test('multiple arguments return the mapped array (declared as string | string[])', () => {
+        // src/to/string.ts — the `ToString` overload type declares the multi-argument
+        // `string | string[]` result (docs/issues/0011 P1 resolved the type mismatch);
+        // the RUNTIME array result is pinned below so it stays a deliberate contract.
         expect(toModule.toString('a', 'b') as unknown).toStrictEqual(['a', 'b']);
     });
 });

@@ -4,7 +4,7 @@
  * Executes a callback repeatedly until a supplied condition predicate
  * returns `true`.  This is the logical inverse of {@link loopWhile}.
  * Returning a non-`undefined` value from the callback terminates the
- * loop early.
+ * loop early AND becomes the loop's return value (docs/issues/0004).
  */
 
 
@@ -16,12 +16,13 @@
  *
  * @property condition - The predicate function that returns `true` to stop.
  * @property callback - The function executed each iteration.
- * @property result - Write-only in practice: only a non-breaking pass stores, and it can
- *   only store the `undefined` that let the loop continue, so a callback never sees a
- *   defined `result` (docs/issues/0004).
+ * @property result - The last callback return value: `undefined` on every continuing pass, and
+ *   the breaking value on the terminating pass (stored BEFORE the break test, for.ts ordering,
+ *   so the loop returns it). A callback still can never observe a defined `result`: a defined
+ *   return ends the loop, so no following pass exists (docs/issues/0004).
  * @property count - Zero-based iteration counter; increments only on passes that do NOT break.
  */
-type Argument = {
+export type Argument = {
   condition: Condition;
   callback: Callback;
   result: any;
@@ -35,7 +36,7 @@ type Argument = {
  * @param args - The current iteration arguments.
  * @returns `true` to stop looping; `false` to continue.
  */
-type Condition = (args: Argument) => boolean;
+export type Condition = (args: Argument) => boolean;
 
 /**
  * Function invoked each iteration.
@@ -44,7 +45,7 @@ type Condition = (args: Argument) => boolean;
  * @returns The iteration result.  Returning a non-`undefined` value
  *          signals success and immediately breaks the loop.
  */
-type Callback = (args: Argument) => any;
+export type Callback = (args: Argument) => any;
 
 /**
  * Execute *callback* repeatedly until *condition* returns `true`.
@@ -57,13 +58,10 @@ type Callback = (args: Argument) => any;
  * @param condition - Predicate that returns `true` to stop looping. Checked before every
  *                    pass, including the first; a body break skips the next check.
  * @param callback - Function to execute each iteration.
- * @returns `void` — the loop never hands a value back to the caller.
+ * @returns The breaking return value; `undefined` when the condition stops the loop — the
+ *          same shape `loopWhile` returns (docs/issues/0004 proposal item 2 resolved the
+ *          old void return; the three helpers now agree on one contract).
  */
-// TODO: pending - `loopUntil` has no `return` at all, while `loopWhile` returns
-// `params.result` — which its own break-before-store ordering keeps permanently
-// `undefined`. The two therefore agree in outcome and differ only in type; neither can
-// hand a value back to the caller, so callers must hoist a variable outside the loop
-// (docs/issues/0004).
 export const loopUntil = (condition: Condition, callback: Callback) => {
   const params: Argument = {
     condition,
@@ -75,13 +73,14 @@ export const loopUntil = (condition: Condition, callback: Callback) => {
   // `loopWhile`, the condition is checked BEFORE the first pass (zero-run when true).
   while (!condition(params)) {
     const result = callback(params);
-    // Non-undefined return is a success signal; exit immediately. The value is dropped
-    // here (never stored in `params.result`) and the function has no `return`, so it
-    // cannot reach the caller.
+    // Store BEFORE the break test (for.ts ordering), then hand it back — the old
+    // dropped-value / void-return ordering is resolved (docs/issues/0004).
+    params.result = result;
+    // Non-undefined return is a success signal; exit immediately with it stored above.
     if (result !== undefined) break;
 
-    // Only a continuing pass gets here, so the stored `result` is always `undefined`.
+    // Count advances only on continuing passes; a continuing pass always stored `undefined`.
     params.count++;
-    params.result = result;
   }
+  return params.result;
 };

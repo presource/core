@@ -402,9 +402,11 @@ describe('dataList special keys and deletion', () => {
         expect(source['0']).toBe('zero');
     });
 
-    // The non-plain `else` branch of dataList calls path.join('.'), which throws for a symbol key
-    // AFTER the value has already been written to the source under that symbol.
-    test('should throw when a symbol key is assigned and still record it on the source', () => {
+    // The non-plain `else` branch of dataList stringifies every path segment with `String()`
+    // (issue 0010 row 14), so a symbol key no longer throws mid-write: it resolves to its
+    // `'Symbol(sym)'` string form. A root-level pointer is still `''`, which extracts the
+    // structure object itself — never a function — so no callback fires.
+    test('should stringify a symbol key instead of throwing and still record it on the source', () => {
         const source: any = {};
         const { events, record } = createRecorder();
         const list = dataList(source, { biography: { age: record } });
@@ -412,16 +414,36 @@ describe('dataList special keys and deletion', () => {
 
         expect(() => {
             list[key] = 'symbol-value';
-        }).toThrow('Cannot convert a Symbol value to a string');
+        }).not.toThrow();
 
         expect(events).toStrictEqual([]);
         expect(source[key]).toBe('symbol-value');
         expect(Object.keys(source)).toStrictEqual([]);
     });
 
-    // Top-level delete bypasses both traps (objectProxy has no deleteProperty handler), so the
-    // source keeps the entry and no callback fires.
-    test('should not delete a top-level entry and should not fire a callback', () => {
+    // A nested symbol key resolves its pointer through the stringified path: the entry id
+    // stays the raw symbol, while the leaf pointer 'biography.age' matches the string-keyed
+    // structure template — so the callback fires with the stringified dotted key.
+    test('should resolve nested symbol paths through stringified segments without throwing', () => {
+        const source: any = {};
+        const { events, record } = createRecorder();
+        const list = dataList(source, { biography: { age: record } });
+        const id = Symbol('entry');
+
+        expect(() => {
+            list[id].biography.age = 5;
+        }).not.toThrow();
+
+        expect(events).toStrictEqual([
+            { id, list: source, key: 'Symbol(entry).biography.age', previous: undefined, value: 5 }
+        ]);
+        expect(source[id]).toStrictEqual({ biography: { age: 5 } });
+    });
+
+    // Top-level delete is forwarded through objectProxy's deleteProperty trap into the observed
+    // wrapper, which deletes on the raw source list (issue 0010 row 13). The observer only
+    // reports 'set', so no structure callback fires for the removal.
+    test('should delete a top-level entry from the source without firing a callback', () => {
         const source: any = {};
         const { events, record } = createRecorder();
         const list = dataList(source, { biography: { age: record } });
@@ -430,7 +452,7 @@ describe('dataList special keys and deletion', () => {
 
         expect(delete list.a).toBe(true);
 
-        expect(source).toStrictEqual({ a: { biography: { age: 1 } } });
+        expect(source).toStrictEqual({});
         expect(events).toStrictEqual([]);
     });
 

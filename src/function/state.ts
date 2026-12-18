@@ -4,6 +4,7 @@
  * through a dependency chain so that dependent functions re-execute automatically.
  */
 
+import { isFunctionAsync } from '../is';
 import { objectEach } from '../object';
 import { stringSwitch } from '../string';
 import { typeSwitch } from '../type';
@@ -40,11 +41,12 @@ export const functionState = (setting: Setting = {}): Wrapper => {
         // Save Trigger Records
         if (triggers.length) {
             const triggerIndex = triggers.length - 1;
-            // The stack only ever holds arrays: every entry is pushed as a fresh `[]`
-            // (see the `function` case below) and re-assigned from this branch. With the
-            // `triggers.length` guard above, `triggers[triggerIndex]` is therefore always
-            // a truthy array, so the previous `|| {}` fallback was unreachable dead code
-            // (one of the package's uncovered branches) and has been removed.
+            // The stack only ever holds arrays: every entry is pushed as a fresh `[]` (the
+            // sync `function` case below, and the async wrapper's per-run record) and the
+            // sync entries are re-assigned from this branch. With the `triggers.length`
+            // guard above, `triggers[triggerIndex]` is therefore always a truthy array, so
+            // the previous `|| {}` fallback was unreachable dead code (one of the package's
+            // uncovered branches) and has been removed.
             const trigger = triggers[triggerIndex];
             // Incrementing Trigger by one.
             trigger[index] = (trigger[index] || 0) + 1;
@@ -74,63 +76,76 @@ export const functionState = (setting: Setting = {}): Wrapper => {
         const index = values.length;
         // Creating a New Set for Chaining
         chained[index] = new Set();
-        // Creating a Callback Function — handles both function and plain-value inputs
-        const callback = typeSwitch(input, {
-            // If value is a function — wrap it to capture dependency reads during execution
-            // TODO: pending - Async state slots are unimplemented. An async callback is
-            // wrapped like any other function, so its value is a fresh Promise on every run
-            // and `propagate` (reference-equality gate) sees a change every time. The block
-            // below is that unimplemented design; it also predates the current `{ key }`
-            // payload of `objectEach` (it destructures `{ k }`), so it cannot just be
-            // uncommented. The matching async example in src/function/state.test.ts is
-            // commented out for the same reason (docs/issues/0011, P2).
-            function: ({ value }: any) => {
-                // // If the Function is Async, return an async wrapper that awaits the
-                // // result between the trigger push and the dependent-chain collection.
-                // if (isFunctionAsync(value)) {
-                //   return async (...params: any[]) => {
-                //     triggers.push([]);
-                //     // Async. Await
-                //     const result = await value();
-                //     // Get the list of dependent and add to chain
-                //     objectEach(triggers.pop(), ({ k }: any) => {
-                //       // Adding current function into Chain
-                //       chained[k].add(index);
-                //     });
-                //     // Returning the Result
-                //     return result;
-                //   };
-                // }
+        // Async state slots (docs/issues/0011 P2 — IMPLEMENTED per the design block that used
+        // to sit here commented out) are routed BEFORE typeSwitch: typeSwitch dispatches by
+        // the value's TYPE NAME and an async function's name is 'asyncfunction' (or
+        // 'asyncgeneratorfunction'), so the `function` case below never sees it — left to
+        // typeSwitch it fell through to `default` and stored the function itself as a plain
+        // value. The trigger record must outlive the await: it is pushed BEFORE the call and
+        // the dependency chain is only collected once the value settles.
+        const asyncSlot = isFunctionAsync(input);
+        const asyncCallback = (value: any) => async () => {
+            // Adding Trigger Recorder — this run's OWN record, kept in a local so the resume
+            // removes IT by identity instead of `pop()`-ing whatever sits on top: interleaved
+            // async runs suspend and resume out of order, so a LIFO pop hands one run another
+            // run's record (misattributed dependencies) and orphans records at the bottom of
+            // the stack forever (docs/issues/0011 P2 — found while implementing this).
+            const record: any = [];
+            triggers.push(record);
+            // Await the async value; reads performed inside it land on the stack top, which
+            // is this record unless a newer run pushed after it
+            const result = await value();
+            // Get the list of dependent and add to chain — remove this record (identity
+            // splice; it is always still on the stack), then register the current state
+            // index as a dependent of each read slot. `{ key }` matches the current
+            // `objectEach` payload (the old design block used `{ k }`, which predated it).
+            triggers.splice(triggers.indexOf(record), 1);
+            objectEach(record, ({ key }: any) => {
+                // Adding current function into Chain
+                chained[key].add(index);
+            });
+            // Returning the Result
+            return result;
+        };
 
-                return (...params: any[]) => {
-                    // Adding Trigger Recorder — push a fresh trigger record onto the stack
-                    triggers.push([]);
-                    // Passing in the parameters
-                    const result = value();
-                    // Get the list of dependent and add to chain — pop the trigger record,
-                    // then register the current state index as a dependent of each read slot.
-                    objectEach(triggers.pop(), ({ key }: any) => {
-                        // Adding current function into Chain
-                        chained[key].add(index);
-                    });
-                    // Returning the Result
-                    return result;
-                };
-            },
-            // Triggering by Default — for non-function values, create a getter/setter
-            default: ({ value }) => {
-                // Store the initial value
-                values[index] = value;
-                // Return a callback function
-                return (value?: any) => {
-                    // If value is undefined, return the data value — `undefined` is a read
-                    if (value === undefined) return values[index];
-                    // A defined argument is a write: hand it back so the proxy's `call`
-                    // handler feeds it to `propagate`, which stores it and re-runs dependents.
-                    return value;
-                };
-            }
-        });
+        // Creating a Callback Function — handles sync-function, async-function and plain-value inputs
+        const callback = asyncSlot
+            ? asyncCallback(input)
+            : typeSwitch(input, {
+                // If value is a function — wrap it to capture dependency reads during execution
+                function: ({ value }: any) => {
+                    return (...params: any[]) => {
+                        // Adding Trigger Recorder — push a fresh trigger record onto the stack
+                        triggers.push([]);
+                        // Passing in the parameters
+                        const result = value();
+                        // Get the list of dependent and add to chain — pop the trigger record,
+                        // then register the current state index as a dependent of each read slot.
+                        // A LIFO `pop()` is correct here: sync runs never suspend, so the stack
+                        // top is always this run's own record (the async wrapper cannot use pop
+                        // — see its identity splice above).
+                        objectEach(triggers.pop(), ({ key }: any) => {
+                            // Adding current function into Chain
+                            chained[key].add(index);
+                        });
+                        // Returning the Result
+                        return result;
+                    };
+                },
+                // Triggering by Default — for non-function values, create a getter/setter
+                default: ({ value }) => {
+                    // Store the initial value
+                    values[index] = value;
+                    // Return a callback function
+                    return (value?: any) => {
+                        // If value is undefined, return the data value — `undefined` is a read
+                        if (value === undefined) return values[index];
+                        // A defined argument is a write: hand it back so the proxy's `call`
+                        // handler feeds it to `propagate`, which stores it and re-runs dependents.
+                        return value;
+                    };
+                }
+            });
 
         // First time trigger, stored the first values — for a function slot this run also
         // registers the slot's dependencies; reading the slot again re-runs the function.
@@ -149,6 +164,16 @@ export const functionState = (setting: Setting = {}): Wrapper => {
                     // Run the slot callback with the call arguments (function slots ignore
                     // them and re-evaluate on every read)
                     const response = callback(...params);
+                    // Async slot: a fresh Promise per run would make `propagate`'s reference
+                    // gate see a change on EVERY read, and chained async slots would recurse
+                    // forever (each dependent read re-fires the source, which reads again).
+                    // Store the latest Promise so reads stay fresh, but leave propagation to
+                    // the dependents' own reads — dependency registration still happens in
+                    // the wrapper above (docs/issues/0011 P2).
+                    if (asyncSlot) {
+                        values[index] = response;
+                        return response;
+                    }
                     // Propagate up the chain — notify dependents if value changed
                     propagate(index, response);
                     // Return the stored value, not the raw response: `propagate` only writes

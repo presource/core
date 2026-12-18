@@ -14,7 +14,8 @@
         "declaration": true,
         "esModuleInterop": true,
         "strict": true,
-        "outDir": "./lib",
+        // No outDir: the package publishes TypeScript source only (per root AGENTS.md rule (c))
+        // and has no build script — `typecheck` is `tsc --noEmit`, nothing emits into ./lib.
         "lib": ["decorators", "dom", "es5", "scripthost", "es2015.collection"],
         "types": ["node", "vitest/globals"]
     },

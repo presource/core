@@ -2,11 +2,12 @@
  * Object utility module.
  *
  * Barrel file that re-exports every object-related utility from this package.
- * `./constant` is the one module not re-exported here: `ObjectConstant` is a type-only
- * export, so it never reaches the runtime surface (asserted by the object barrel tests),
- * and each consumer imports it directly from `./constant`.
+ * `./constant` is re-exported for its TYPE surface only: `ObjectConstant` is a type-only
+ * export, so it adds nothing to the runtime key list (asserted by the object barrel tests)
+ * while making the type nameable by consumers of `objectAlias` (issue 0010 P3 row).
  */
 export * from './alias';
+export * from './constant';
 export * from './create';
 export * from './each';
 export * from './ensures';

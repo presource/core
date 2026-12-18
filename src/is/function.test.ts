@@ -38,8 +38,11 @@ describe('Checking value is a Function type', () => {
     });
 
     // ------------------------------------------------------------------
-    // The guards match on typeName(): 'function' / 'asyncfunction'. Generators
-    // report 'generatorfunction' / 'asyncgeneratorfunction', so both guards reject them.
+    // The guards match on typeName(): 'function' / 'asyncfunction' /
+    // 'generatorfunction' / 'asyncgeneratorfunction' (docs/issues/0008 proposal
+    // item 4). Generators report the latter two names — their constructor is
+    // GeneratorFunction / AsyncGeneratorFunction, not Function — and are now in
+    // the allow-list.
     // ------------------------------------------------------------------
     test('declared, class, bound and static members are functions', () => {
         function declared() {}
@@ -67,13 +70,21 @@ describe('Checking value is a Function type', () => {
         expect(isFunction(Sample.prototype)).toBe(false);
     });
 
-    test('generators are functions to JS but not to these guards', () => {
+    test('generators are functions to these guards (docs/issues/0008 flip)', () => {
         const generator = function* () {};
         const asyncGenerator = async function* () {};
-        expect(isFunction(generator)).toBe(false);
-        expect(isFunction(asyncGenerator)).toBe(false);
+        function* declaredGenerator() {}
+        class Sample {
+            static *staticGenerator() {}
+        }
+        expect(isFunction(generator)).toBe(true);
+        expect(isFunction(asyncGenerator)).toBe(true);
+        expect(isFunction(declaredGenerator)).toBe(true);
+        expect(isFunction(Sample.staticGenerator)).toBe(true);
+        // A sync generator is NOT an async function; an async generator IS one
         expect(isFunctionAsync(generator)).toBe(false);
-        expect(isFunctionAsync(asyncGenerator)).toBe(false);
+        expect(isFunctionAsync(asyncGenerator)).toBe(true);
+        expect(isFunctionAsync(declaredGenerator)).toBe(false);
     });
 
     // isFunctionAsync requires the exact 'asyncfunction' type name.

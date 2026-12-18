@@ -72,8 +72,11 @@ export const objectScan: Structure = (object, callback, recursive = { path: [] }
     // Only descend when the callback did NOT replace this property. A replacement is often a
     // freshly built (or parent-pointing) value, so re-entering it risks an unbounded recursion.
     if (value === object[key] && isObject(value)) {
-      // Unchanged and still a plain object: safe to descend
-      const newPath = [...path];
+      // Unchanged and still a plain object: safe to descend. The child path is rebuilt from the
+      // PRISTINE internal `recursive.path`, not from the copy handed to the callback — the
+      // callback may mutate that copy, and deriving from it leaked the mutation into the
+      // recursion (the old `['a','a']` doubling, issue 0010 row 6).
+      const newPath = recursive.path.slice();
       newPath.push(toString(key));
       // Descend into the nested object with the SAME callback and the extended path
       objectScan(value, callback, { path: newPath });

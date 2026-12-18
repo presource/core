@@ -3,10 +3,11 @@ import { arrayWrapper } from '@presource/core';
 /**
  * `each` contract (src/array/wrapper/methods/each.ts).
  *
- * each delegates to `arrayEach` (each.ts:53), so the callback receives the full
- * iteration context object (`{ index, value, length, callback, result }`), the
- * iteration stops on the first NON-UNDEFINED callback return, and the method
- * itself always returns the wrapper instance for chaining (each.ts:59).
+ * each delegates to `arrayEach` (each.ts), so the callback receives the full
+ * iteration context object (`{ index, value, length, callback, result }`). Break
+ * rule (0005 item 4): ONLY an explicit `false` return short-circuits — any other
+ * callback return (a push number, 'stop', ...) is ignored, and the method itself
+ * always returns the wrapper instance for chaining.
  */
 describe('Each function of array Wrapper', () => {
     const $array = arrayWrapper();
@@ -16,7 +17,6 @@ describe('Each function of array Wrapper', () => {
     test('callback receives the exact iteration context per element', () => {
         const seen: any[] = [];
         $array(sample).each((data: any) => {
-            // Block body: a non-undefined return would short-circuit the loop
             seen.push({ index: data.index, value: data.value, length: data.length, result: data.result });
         });
         expect(seen).toStrictEqual([
@@ -66,16 +66,23 @@ describe('Each function of array Wrapper', () => {
         expect(single).toStrictEqual(['banana']);
     });
 
-    test('a non-undefined callback return short-circuits the iteration', () => {
+    test('only an explicit false return short-circuits the iteration', () => {
+        // REGRESSION (0005 gap 6): the idiomatic push-style callback used to visit
+        // ONE element because Array#push returns a number into arrayEach's
+        // short-circuit. Non-falsey, non-undefined returns are now ignored.
+        const pushed: string[] = [];
+        $array(sample).each((data) => pushed.push(data.value));
+        expect(pushed).toStrictEqual(['apple', 'banana', 'cat']);
+
+        // An arbitrary truthy return ('stop') no longer breaks the loop
         const visited: string[] = [];
         $array(sample).each((data) => {
             visited.push(data.value);
             if (data.value === 'banana') return 'stop';
         });
-        // The short-circuiting element is still visited; the next one is skipped
-        expect(visited).toStrictEqual(['apple', 'banana']);
+        expect(visited).toStrictEqual(['apple', 'banana', 'cat']);
 
-        // `false` is non-undefined, so it also stops the loop
+        // `false` is still the explicit break sentinel: the loop stops after it
         const stops: string[] = [];
         $array(sample).each((data) => {
             stops.push(data.value);

@@ -28,6 +28,7 @@ describe('Object Proxy - Proxifying an Object', () => {
             set: () => {
                 // Spying on SET
                 expect.assertions(2);
+                // `true` accepts AND performs the ordinary assignment (issue 0010 proxy row)
                 return true;
             }
         });
@@ -36,8 +37,8 @@ describe('Object Proxy - Proxifying an Object', () => {
         expect(proxied.value).toBeUndefined();
         // Triggering Proxied Value update
         proxied.value = 5;
-        // No changes
-        expect(object).toStrictEqual({});
+        // The `true` return performs the default write
+        expect(object).toStrictEqual({ value: 5 });
     });
 
     test('Can bypass set or update', () => {
@@ -191,18 +192,19 @@ describe('Object Proxy - Proxifying an Object', () => {
         expect(object).toStrictEqual({});
     });
 
-    test('set trigger returning true is accepted but still does not write', () => {
+    test('set trigger returning true accepts and performs the assignment', () => {
         const object: any = {};
         const proxied = objectProxy(object, { set: () => true });
 
         proxied.unwritten = 1;
 
-        // `true` means "handled", so no assignment is performed by the proxy itself
-        expect(object).toStrictEqual({});
-        expect(proxied.unwritten).toBeUndefined();
+        // `true` is acceptance WITH the ordinary assignment (issue 0010 proxy row: the old
+        // trap returned the trigger's `true` as the trap result and silently discarded the write)
+        expect(object).toStrictEqual({ unwritten: 1 });
+        expect(proxied.unwritten).toBe(1);
     });
 
-    test('set trigger returning a truthy non-boolean is treated as success', () => {
+    test('set trigger returning a non-boolean assigns that value instead', () => {
         const object: any = {};
         const proxied = objectProxy(object, { set: () => 'replaced' });
 
@@ -217,7 +219,9 @@ describe('Object Proxy - Proxifying an Object', () => {
         expect(failure).toBeNull();
         // The assignment expression still evaluates to the right-hand value
         expect(expressionValue).toBe(1);
-        expect(object).toStrictEqual({});
+        // The trigger's non-boolean return is the VALUE that gets stored ("spy and rewrite")
+        expect(object).toStrictEqual({ a: 'replaced' });
+        expect(proxied.a).toBe('replaced');
     });
 
     test('set trigger returning null behaves like a plain success', () => {
@@ -423,5 +427,74 @@ describe('Object Proxy - params lifetime and trigger fast paths', () => {
         // The `get`-only trigger set keeps the ordinary assignment path for writes
         expect(object).toStrictEqual({ a: 1, b: 2, c: 3 });
         expect(proxied.b).toBe(2);
+    });
+});
+
+describe('Object Proxy - deleteProperty trap', () => {
+    test('without a delete trigger the deletion behaves like an ordinary delete', () => {
+        const object: any = { a: 1, b: 2 };
+        // Only a get trigger: the delete trap must fall through to the default behaviour
+        const proxied = objectProxy(object, { get: ({ value }) => value });
+
+        expect(delete proxied.a).toBe(true);
+
+        expect(object).toStrictEqual({ b: 2 });
+        expect('a' in object).toBe(false);
+    });
+
+    test('a delete trigger receives the full payload and lets the deletion proceed', () => {
+        const object: any = { keep: 1, gone: 2 };
+        const seen: any[] = [];
+        const proxied = objectProxy(object, {
+            delete: (args) => {
+                seen.push(args);
+                // Undefined (nullish) means "no veto": the deletion proceeds on the target
+            }
+        });
+
+        expect(delete proxied.gone).toBe(true);
+
+        expect(object).toStrictEqual({ keep: 1 });
+        expect(seen).toHaveLength(1);
+        expect({ ...seen[0], object: undefined, o: undefined }).toStrictEqual({
+            key: 'gone',
+            value: 2,
+            object: undefined,
+            method: 'delete',
+            k: 'gone',
+            v: 2,
+            o: undefined,
+            m: 'delete'
+        });
+        expect(seen[0].object).toBe(object);
+        expect(seen[0].o).toBe(object);
+    });
+
+    test('a delete trigger returning false vetoes with a TypeError', () => {
+        const object: any = { a: 1 };
+        const proxied = objectProxy(object, { delete: () => false });
+
+        let failure: any = null;
+        try {
+            delete proxied.a;
+        } catch (error: any) {
+            failure = { threw: true, name: error.constructor.name };
+        }
+
+        expect(failure).toStrictEqual({ threw: true, name: 'TypeError' });
+        expect(object).toStrictEqual({ a: 1 });
+    });
+
+    test('a delete trigger returning true or a non-boolean still deletes', () => {
+        const object: any = { a: 1, b: 2, c: 3 };
+        const trueProxied = objectProxy(object, { delete: () => true });
+        expect(delete trueProxied.a).toBe(true);
+
+        const object2: any = { d: 4 };
+        const rewritten = objectProxy(object2, { delete: () => 'ignored' });
+        expect(delete rewritten.d).toBe(true);
+
+        expect(object).toStrictEqual({ b: 2, c: 3 });
+        expect(object2).toStrictEqual({});
     });
 });

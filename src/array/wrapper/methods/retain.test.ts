@@ -3,10 +3,10 @@ import { arrayWrapper } from '@presource/core';
 /**
  * `retain` contract (src/array/wrapper/methods/retain.ts).
  *
- * retain is the inverse of remove: it collects the indexes whose predicate is
- * falsey and hands them to a single `instance.remove()` call (retain.ts:37-41),
- * so the underlying array is spliced in place and only elements VISITED by
- * `each` can ever be dropped.
+ * retain is the inverse of remove under the single filter policy (0005 item 3):
+ * the predicate decides WITHIN the filtered view, and the complement is removed
+ * from the RAW array through a filter-less root wrapper — so filter-hidden
+ * elements are dropped too, and the underlying array is spliced in place.
  */
 describe('Filter function of array Wrapper', () => {
     const $array = arrayWrapper();
@@ -86,16 +86,23 @@ describe('Filter function of array Wrapper', () => {
         expect(nullish).toStrictEqual(['apple', 'banana']);
     });
 
-    test('elements hidden by an active select filter are always retained', () => {
-        // retain only records indexes visited through each(), so filtered-out
-        // members never reach the removal list
+    test('filter-hidden elements are dropped: the predicate decides within the filtered view', () => {
+        // retain keeps ONLY the predicate-accepted set of the filtered view and
+        // removes the complement from the raw array (0005 item 3) — hidden
+        // elements are no longer unconditionally retained
         const source = [...sample];
         $array(source).select(0).retain(() => false);
-        expect(source).toStrictEqual(['banana', 'cat', 'dog']);
+        expect(source).toStrictEqual([]);
 
         const partial = [...sample];
         $array(partial).select([1, 2]).retain(({ index }) => index !== 2);
-        expect(partial).toStrictEqual(['apple', 'banana', 'dog']);
+        // Filtered view {1, 2}; index 1 accepted => only 'banana' survives
+        expect(partial).toStrictEqual(['banana']);
+
+        // An accepting predicate cannot rescue hidden elements either
+        const kept = [...sample];
+        $array(kept).select(0).retain(() => true);
+        expect(kept).toStrictEqual(['apple']);
     });
 
     test('returns the wrapper instance for chaining', () => {

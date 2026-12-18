@@ -83,9 +83,11 @@ export const functionChain: FunctionChain = (callback) => {
                 // Deferred `.get` records fire here only when the index has advanced; a record
                 // whose index is unchanged is dropped by the `pending = null` reset below.
                 if (pending && index !== pending.index) {
-                    // Fire the deferred callback with the current call's `params` — the `.get`
-                    // path below invokes the same callback with no arguments instead.
-                    pending.callback(params);
+                    // Fire the deferred callback with the current call's arguments forwarded
+                    // INDIVIDUALLY, so its `params` field receives the argument list exactly
+                    // like every other callback payload (docs/issues/0011 P3 — it used to pass
+                    // the array as one element, while the `.get` flush below passes none).
+                    pending.callback(...params);
                     // The user callback for this step still runs below, and the `pending = null`
                     // reset after it means a deferred record can never fire twice.
                 }
@@ -105,7 +107,9 @@ export const functionChain: FunctionChain = (callback) => {
                 key = data.key;
 
                 // If there is Pending. Call it! — fire any deferred callback from the previous get
-                // TODO: pending - pending.callback() called with no args on .get, but called with params elsewhere
+                // with NO arguments: a deferred flush reports `params: []`, which is the same
+                // shape the call path above now produces for a zero-argument invocation
+                // (docs/issues/0011 P3 — the two call sites are unified on the rest-arg form).
                 if (pending) pending.callback();
 
                 // Constructing a pending caller — stored in case the next operation is another `.get`
@@ -117,7 +121,12 @@ export const functionChain: FunctionChain = (callback) => {
                 };
                 // Returning the Callback — always return the chain function for further chaining
                 return chainFunction;
-            }
+            },
+            // if method is set — a property is being assigned (e.g., `.foo = 1`). The user
+            // callback NEVER fires on set (see the `Callback` type above), but the trap must
+            // return truthy or the Proxy assignment throws on a falsish result
+            // (docs/issues/0011 P3 — was an unhandled method that always threw).
+            set: () => chainFunction
         });
     });
 

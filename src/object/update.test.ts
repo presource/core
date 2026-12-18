@@ -89,17 +89,14 @@ describe('Object Update', () => {
         expect(Object.keys(target)).toStrictEqual(['0', '1', 'a']);
     });
 
-    test('A missing update source throws', () => {
+    test('A missing update source is a silent no-op that returns the target', () => {
+        // Issue 0010 update-row: the guard no longer re-raises the engine TypeError — a
+        // nullish update leaves the target unchanged and returns it for chaining.
         const target: any = { a: 1 };
-        let failure: any = null;
 
-        try {
-            objectUpdate(target, undefined as any);
-        } catch (error: any) {
-            failure = { threw: true, name: error.constructor.name };
-        }
+        const returned = objectUpdate(target, undefined as any);
 
-        expect(failure).toStrictEqual({ threw: true, name: 'TypeError' });
+        expect(returned).toBe(target);
         expect(target).toStrictEqual({ a: 1 });
     });
 
@@ -146,13 +143,11 @@ describe('Object Update', () => {
         expect(target[inheritedSymbol]).toBeUndefined();
     });
 
-    test('A null update source throws the same TypeError as undefined', () => {
-        // `Object.assign` silently ignores a null/undefined source, so update.ts keeps an
-        // explicit `Object.keys(update)` guard to preserve the original failure mode.
+    test('A null update source is a silent no-op like undefined', () => {
+        // The old `Object.keys(update)` re-throw was removed (issue 0010 update-row).
         const target: any = { a: 1 };
 
-        expect(() => objectUpdate(target, null as any)).toThrow(TypeError);
-        expect(() => objectUpdate(target, null as any)).toThrow('Cannot convert undefined or null to object');
+        expect(objectUpdate(target, null as any)).toBe(target);
         expect(target).toStrictEqual({ a: 1 });
     });
 

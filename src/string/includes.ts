@@ -32,11 +32,14 @@ type Cases<T> = { [key in keyof T]: Callback<T> | string | boolean | any[] };
 /**
  * Signature for {@link stringIncludes}.
  *
+ * The result is `Partial<>`-typed (docs/issues/0011 P2): only the keys that actually
+ * matched exist at runtime, so every case key is optional in the type.
+ *
  * @param value - The target string to search inside.
  * @param cases - Object whose keys are substrings and whose values are results or callbacks.
  * @returns An object containing only the matched keys and their resolved values.
  */
-type Structure = <T>(value: string, cases: Cases<T>) => { [key in keyof T]: any };
+type Structure = <T>(value: string, cases: Cases<T>) => Partial<{ [key in keyof T]: any }>;
 
 /**
  * `objectMap` mapper for the delegation object: function cases are handed
@@ -72,7 +75,10 @@ const toDelegate = ({ value: caseValue }: { value: any }) => (isFunction(caseVal
  * @returns Object of matched keys and their resolved values.
  */
 export const stringIncludes: Structure = (value, cases) => {
-    // TODO: pending - `Structure` types the result as `{ [key in keyof T]: any }` (every case key present), but only the keys that actually matched exist at runtime, so every key is effectively optional - the accurate type is `Partial<{ [key in keyof T]: any }>`; the `any` on the local `found` below is inert next to that signature
+    // `Structure` types the result as `Partial<{ [key in keyof T]: any }>` because only
+    // matched keys exist at runtime; the `any` on `found` stays inert next to it and the
+    // dynamic `found[k]` writes below are unchecked by design (docs/issues/0011 P2 — the
+    // former TODO: pending return-type mismatch is resolved by that `Partial<>`).
     const found: any = {};
 
     // The delegation object is only observable to callback cases, so it is built

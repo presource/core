@@ -5,9 +5,10 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
  * `random` contract (src/array/wrapper/methods/random.ts).
  *
  * Determinism: `Math.random()` is stubbed so the index expression
- * `Math.floor(Math.random() * element.length)` (random.ts:26) maps to an exact
- * element. Regression focus: a leftover `console.log('what is instance:', ...)`
- * debug statement was removed, so `random()` must emit no console output.
+ * `Math.floor(Math.random() * elements.length)` maps to an exact element of the
+ * FILTERED view (`params.instance.get()` — random.ts). Regression focus: a
+ * leftover `console.log('what is instance:', ...)` debug statement was removed,
+ * so `random()` must emit no console output.
  */
 describe('how to use random ', () => {
     const $array = arrayWrapper();
@@ -85,13 +86,23 @@ describe('how to use random ', () => {
         expect(debug).toHaveBeenCalledTimes(0);
     });
 
-    test('reads the raw element array, ignoring an active select filter', () => {
-        // random.ts:25-26 uses `element` directly (not instance.keys()), so the
-        // filter does not narrow the draw. Pinned as the current behaviour.
+    test('draws from the filtered view, not the raw array', () => {
+        // random() reads `instance.get()` (0005 item 3), so the active select filter
+        // narrows the draw population — this pin replaced the old raw-element read
         vi.spyOn(Math, 'random').mockReturnValue(0.999);
-        expect($array(sample).select(0).random()).toBe('dog');
-        // index 2 is filtered out, yet it is still reachable
+        // select(0) leaves ['apple']; floor(0.999 * 1) === 0
+        expect($array(sample).select(0).random()).toBe('apple');
+        // select([0, 1]) leaves ['apple', 'banana']; floor(0.5 * 2) === 1
         vi.spyOn(Math, 'random').mockReturnValue(0.5);
-        expect($array(sample).select([0, 1]).random()).toBe('cat');
+        expect($array(sample).select([0, 1]).random()).toBe('banana');
+        // The filtered population is drawn uniformly: 0.25 * 2 => index 0
+        vi.spyOn(Math, 'random').mockReturnValue(0.25);
+        expect($array(sample).select([0, 1]).random()).toBe('apple');
+    });
+
+    test('a fully filtered-out wrapper yields undefined', () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
+        // select(99) matches nothing => get() is [] => elements[0] is absent
+        expect($array(sample).select(99).random()).toBeUndefined();
     });
 });

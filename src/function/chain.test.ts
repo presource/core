@@ -169,12 +169,13 @@ describe('Testing Chain Function - the ability to endlessly chain function calls
         expect(records).toStrictEqual([
             // 1: deferred `.a` flush during the `.b` get
             { chain: [], index: 1, key: 'a', params: [] },
-            // 2: deferred `pending.callback(params)` flush — forwards the params ARRAY as one argument
-            { chain: ['b'], index: 1, key: 'a', params: [['nested']] },
+            // 2: deferred `pending.callback(...params)` flush — forwards each call argument
+            // individually, so `params` holds the argument list itself (0011 unification)
+            { chain: ['b'], index: 1, key: 'a', params: ['nested'] },
             // 3: the nested call's normal callback
             { chain: ['b'], index: 2, key: 'b', params: ['nested'] },
             // 4: the deferred flush again — the root call reset index to 0 while pending.index is 2
-            { chain: [], index: 2, key: 'b', params: [['root']] },
+            { chain: [], index: 2, key: 'b', params: ['root'] },
             // 5: the root call's normal callback
             { chain: [], index: 0, key: null, params: ['root'] }
         ]);
@@ -199,8 +200,8 @@ describe('Testing Chain Function - the ability to endlessly chain function calls
 
         expect(records).toStrictEqual([
             { chain: [], index: 1, key: 'a', params: [] },
-            // the deferred `pending.callback(params)` fires with the stale pending record
-            { chain: ['b'], index: 1, key: 'a', params: [['root']] },
+            // the deferred `pending.callback(...params)` fires with the stale pending record
+            { chain: ['b'], index: 1, key: 'a', params: ['root'] },
             { chain: ['b'], index: 2, key: 'b', params: ['root'] }
         ]);
     });
@@ -278,15 +279,21 @@ describe('Testing Chain Function - the ability to endlessly chain function calls
         ]);
     });
 
-    test('property assignment on the chain proxy throws (no set case)', () => {
+    test('property assignment succeeds without firing the callback (set case)', () => {
         const records: any[] = [];
         const chain = functionChain((data) => { records.push(snapshot(data)); });
 
-        // chain.ts only switches on `call`/`get`; the set trap returns undefined,
-        // and a falsish Proxy `set` result is a TypeError in strict mode.
+        // chain.ts handles `set` by returning the chain function (truthy), so the
+        // assignment succeeds instead of throwing on a falsish trap result
+        // (docs/issues/0011 P3 — it used to fall through to `undefined` and throw).
         expect(() => {
             (chain as any).prop = 1;
-        }).toThrow(TypeError);
+        }).not.toThrow();
+        // The user callback NEVER fires on set (the `Callback` type in chain.ts)
         expect(records).toStrictEqual([]);
+
+        // The set left the chain state untouched: the next call chains from index 0
+        chain.go();
+        expect(records).toStrictEqual([{ chain: ['go'], index: 1, key: 'go', params: [] }]);
     });
 });

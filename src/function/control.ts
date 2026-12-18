@@ -44,9 +44,12 @@ export const functionControl: FunctionControl = (callback: any) => {
     return objectProxy(handlerFunction, {
         // Routing property reads through the callback — except the excluded metadata keys
         get: ({ key }) => {
-            // TODO: pending - Hard-coded excluded properties ['name','prototype','displayName'].
-            // Not configurable: `EXCLUDED_KEYS` above is a fixed module-level Set with no option
-            // to extend it, and assignments bypass the callback entirely (docs/issues/0011, P3).
+            // DESIGN DECISION (docs/issues/0011 P3, resolved — was a TODO): the excluded
+            // properties are hard-coded ON PURPOSE. `EXCLUDED_KEYS` is a fixed module-level
+            // Set with no option to extend it, and assignments bypass the callback entirely
+            // (no `set` trigger). Both halves are pinned in src/function/control.test.ts
+            // ("should bypass metadata properties", "writes assignments straight through
+            // without invoking the callback").
             if (EXCLUDED_KEYS.has(key)) {
                 // Hand back `undefined` WITHOUT calling the callback: `objectProxy` returns the
                 // trigger result verbatim, so the read resolves to `undefined` instead of the

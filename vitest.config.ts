@@ -40,7 +40,13 @@ export default defineConfig({
             reporter: ['text', 'json', 'html'],
             include: ['src/**/*.ts'],
             exclude: ['src/**/*.test.ts', 'src/**/*.d.ts', 'src/**/index.ts', 'src/index.ts'],
-            reportsDirectory: 'coverage'
+            reportsDirectory: 'coverage',
+            // 100% gate on all four metrics: every shipped export must be exercised, so a
+            // later `vitest run --coverage` (the `test` script) exits 1 if anything regresses.
+            // Key shape verified against the installed vitest 4.1.12 schema
+            // (vitest/dist/chunks/reporters.d.*.d.ts): `thresholds?: Thresholds | ...` where
+            // Thresholds = { 100?, perFile?, autoUpdate?, statements?, functions?, branches?, lines? }.
+            thresholds: { lines: 100, statements: 100, functions: 100, branches: 100 }
         }
     }
 });

@@ -67,11 +67,14 @@ export const objectAlias: ObjectAlias = (data: any, alias: any) => {
         aliasMap[key] = alias[key];
     });
 
-    // `||` is the documented fallback: a falsy target (e.g. an empty string) resolves back to
-    // the accessed key instead of forwarding to a bogus property name. Symbol keys are never in
-    // the snapshot, so they always take this fallback and address the accessed key itself; they
-    // no longer resolve even when the map declares them (see the JSDoc note above).
-    const getActualKey = (key: string) => aliasMap[key] || key;
+    // Own-key resolution: an alias entry that exists — even one whose target is `''` — is
+    // honored, so an empty-string target addresses the `''` property instead of silently
+    // degrading to identity (issue 0010 row 10; the old `aliasMap[key] || key` discarded every
+    // falsy target). The prototype-less snapshot rules out the prototype-hijack case, so the
+    // own-key check is exact. Symbol keys are never in the snapshot, so they always fall back
+    // to the accessed key itself (see the JSDoc note above).
+    const getActualKey = (key: string) =>
+        Object.prototype.hasOwnProperty.call(aliasMap, key) ? aliasMap[key] : key;
 
     // Both traps resolve through getActualKey, so aliases work for reads as well as writes
     return objectProxy(data, {

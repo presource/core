@@ -72,7 +72,10 @@ const DEEP_PATH_SIZE = 256;
  *
  * @param item - The value to stringify.
  * @returns The JSON string representation of *item*, with circular
- *          descendant keys omitted.
+ *          descendant keys omitted. A top-level `undefined`, `Symbol`, function — or an
+ *          object whose `toJSON` returns undefined — serializes to the string `'undefined'`
+ *          (native `JSON.stringify` answers the value `undefined` there; the coercion keeps
+ *          this function's `string` return contract honest — issue 0011 P1 row).
  */
 export const jsonStringify = (item: any): string => {
   // Stack of ancestor objects along the current traversal path.
@@ -83,6 +86,10 @@ export const jsonStringify = (item: any): string => {
   // `null` for every path shorter than `DEEP_PATH_SIZE`, which is the common case.
   let onPath: Set<object> | null = null;
 
+  // `JSON.stringify` answers the VALUE `undefined` (not a string) when the top-level result
+  // is undefined — a top-level `undefined`, `Symbol`, function, or an object whose `toJSON`
+  // returns undefined. Coerce those to the string `'undefined'` so the declared `string`
+  // return type holds (issue 0011 P1 row).
   return JSON.stringify(item, function (this: any, _key: string, value: any): any {
     // --- 1. Primitives and null pass through unchanged ---
     if (typeof value !== 'object' || value === null) {
@@ -141,5 +148,5 @@ export const jsonStringify = (item: any): string => {
     }
 
     return value;
-  });
+  }) ?? 'undefined';
 };

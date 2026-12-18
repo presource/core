@@ -77,10 +77,10 @@ export const objectExtract: ObjectExtract = (object: any, extract: any) => {
     // different shape (single drilled value vs. one mapped array).
     const result: any = typeSwitch(extract, {
         number: () => {
-            // TODO: pending - Number requests have no defined semantics and always yield
-            // `undefined`, including as elements of an array request; the case exists only so the
-            // `number` delegation helper stays callable from the array branch below. Deciding the
-            // intended behaviour is still open.
+            // Decided contract (issue 0011 P3 row, verified against the JSDoc above): number
+            // requests have no defined semantics and always yield `undefined`, including as
+            // elements of an array request; the case exists only so the `number` delegation
+            // helper stays callable from the array branch below. Pinned in extract.test.ts.
             return undefined;
         },
         // If String. Use the drilling path. For a single fixed path, direct access is better!

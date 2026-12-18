@@ -39,9 +39,11 @@ describe('Object Trigger', () => {
         );
     });
 
-    test('Only object returns are merged; every other return is dropped', () => {
+    test('Object returns merge, array returns replace the key; every other return is dropped', () => {
         const data = { apple: 1, banana: 2, cherry: 3 };
-        // isObject() only accepts plain objects, so arrays and primitives never reach the output
+        // isObject() only accepts plain objects (merged), Array.isArray() accepts arrays
+        // (assigned to the triggered key as its replacement value — issue 0010 trigger-row),
+        // and primitives never reach the output
         const returns: { [key: string]: any } = {
             string: 'str',
             number: 5,
@@ -62,7 +64,8 @@ describe('Object Trigger', () => {
             number: { banana: 2, cherry: 3 },
             null: { banana: 2, cherry: 3 },
             undefined: { banana: 2, cherry: 3 },
-            array: { banana: 2, cherry: 3 },
+            // An array return survives as the triggered key's value
+            array: { apple: [1, 2], banana: 2, cherry: 3 },
             boolean: { banana: 2, cherry: 3 },
             emptyObject: { banana: 2, cherry: 3 }
         });

@@ -6,8 +6,8 @@
 
 import { objectEach } from '../object';
 
-/** Signature: builds a class whose instances carry the given defaults. */
-type ClassCreate = <T extends {}>(properties: T) => new (...args: any[]) => T;
+/** Signature: builds a class whose instances carry the given defaults. Exported so the generic contract reaches consumers through the barrels (docs/issues/0011 P2). */
+export type ClassCreate = <T extends {}>(properties: T) => new (...args: any[]) => T;
 
 /**
  * Build a class from a `{ key: defaultValue }` shape.

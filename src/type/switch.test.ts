@@ -1,5 +1,10 @@
 import { typeSwitch } from '@presource/core';
 
+// The args shape every matched handler now receives (0007): the dispatch value,
+// the parent value, then the eight canonical helpers ALWAYS, then any extra
+// declared keys in cases order.
+const CANONICAL_KEYS = ['value', 'parentValue', 'string', 'number', 'boolean', 'object', 'array', 'function', 'undefined', 'null'];
+
 describe('Type Switch Checking', () => {
     // Every documented case key routes on the value's runtime type name, and a
     // value with no matching key falls through to `default`.
@@ -139,13 +144,15 @@ describe('Type Switch Checking', () => {
         expect(typeSwitch(Symbol('q'), { default: ({ value }) => `DEF:${String(value)}` })).toBe('DEF:Symbol(q)');
     });
 
-    // The handler args are built from the cases map only: `value` plus one helper per key.
-    test('injects exactly one nested helper per declared case key', () => {
-        expect(typeSwitch('x', { string: (args) => Object.keys(args) })).toStrictEqual(['value', 'string']);
-        expect(typeSwitch(null, { null: (args) => Object.keys(args) })).toStrictEqual(['value', 'null']);
-        expect(typeSwitch(undefined, { undefined: (args) => Object.keys(args) })).toStrictEqual(['value', 'undefined']);
-        expect(typeSwitch(1, { number: (args) => Object.keys(args) })).toStrictEqual(['value', 'number']);
-        // Unknown keys are treated as extra helper names (they never route, but they are injected)
+    // 0007 proposal 1: the canonical helpers are materialized unconditionally,
+    // so every matched handler sees all of them; declared non-canonical keys
+    // ('date', 'wat', 'zzz') are appended as extra helpers in cases order.
+    test('injects the canonical helpers always plus one extra per remaining declared key', () => {
+        expect(typeSwitch('x', { string: (args) => Object.keys(args) })).toStrictEqual(CANONICAL_KEYS);
+        expect(typeSwitch(null, { null: (args) => Object.keys(args) })).toStrictEqual(CANONICAL_KEYS);
+        expect(typeSwitch(undefined, { undefined: (args) => Object.keys(args) })).toStrictEqual(CANONICAL_KEYS);
+        expect(typeSwitch(1, { number: (args) => Object.keys(args) })).toStrictEqual(CANONICAL_KEYS);
+        // Unknown keys are treated as extra helpers (they force-route, but they are injected)
         expect(
             typeSwitch('x', {
                 string: (args: any) => Object.keys(args),
@@ -153,7 +160,7 @@ describe('Type Switch Checking', () => {
                 wat: () => 'W',
                 zzz: 'literal'
             })
-        ).toStrictEqual(['value', 'string', 'date', 'wat', 'zzz']);
+        ).toStrictEqual([...CANONICAL_KEYS, 'date', 'wat', 'zzz']);
     });
 
     // `value` is passed through unchanged and by identity for reference types.
@@ -197,19 +204,24 @@ describe('Type Switch Checking', () => {
         expect(calls).toBe(1);
     });
 
-    // null-prototype objects have no constructor: typeName() === '' and the empty name is
-    // resolved to 'null' (only literal undefined maps to 'undefined').
-    test('routes null-prototype objects to the null case', () => {
-        expect(typeSwitch(Object.create(null), { null: () => 'NULLCASE', default: () => 'DEFAULT' })).toBe('NULLCASE');
+    // 0006 option B: null-prototype objects have no constructor, typeName() === ''
+    // and '' now routes through the '' key / `default` - never the `null` case.
+    test('routes null-prototype objects past the null case to default', () => {
+        expect(typeSwitch(Object.create(null), { null: () => 'NULLCASE', default: () => 'DEFAULT' })).toBe('DEFAULT');
         // With no `null` key it falls through to default rather than the object case
         expect(typeSwitch(Object.create(null), { object: () => 'OBJECTCASE', default: () => 'DEF' })).toBe('DEF');
         // Without a default the result is undefined
         expect(typeSwitch(Object.create(null), { object: () => 'OBJECTCASE' })).toBeUndefined();
+        // An explicit '' case key wins over default for constructor-less values
+        expect(typeSwitch(Object.create(null), { '': () => 'EMPTYCASE', default: () => 'DEF' })).toBe('EMPTYCASE');
+        // Anonymous-class instances share the '' sentinel and route the same way
+        expect(typeSwitch(new (class {})(), { null: () => 'NULLCASE', default: () => 'DEF' })).toBe('DEF');
     });
 
     // ------------------------------------------------------------------
-    // Nested delegation: each helper re-invokes its handler with
-    // `{ ...args, value: val }`, so `value` is replaced but every helper survives.
+    // Nested delegation: each helper re-dispatches through the full
+    // match-or-`default` logic with `{ value: forwarded, parentValue: parent }`,
+    // so the parent value survives under `parentValue` (0007 proposal 3).
     // ------------------------------------------------------------------
     test('nested helper re-dispatches with the forwarded value replacing args.value', () => {
         expect(
@@ -225,20 +237,53 @@ describe('Type Switch Checking', () => {
                 string: ({ number }) => number(1, 2, 3)
             })
         ).toBe(1);
-        // Called with no argument the forwarded value is literally undefined
+        // 0007 flip: called with no argument the forwarded value is undefined,
+        // which now ROUTES like any other value - no `undefined`/`default` key
+        // is declared, so nothing matches and the helper resolves to undefined
         expect(
             typeSwitch('outer', {
                 number: ({ value }) => `N:${JSON.stringify(value)}`,
                 string: ({ number }) => number()
             })
-        ).toBe('N:undefined');
-        // Full args shape observed inside the delegated handler
+        ).toBeUndefined();
+        // Full args shape observed inside the delegated handler: parentValue keeps
+        // the original, value is the forwarded one
         expect(
             typeSwitch('ORIG', {
                 number: (args) => Object.keys(args).map((key) => `${key}=${JSON.stringify(args[key] === 'ORIG')}`),
                 string: ({ number }) => number(5)
             })
-        ).toStrictEqual(['value=false', 'number=false', 'string=false']);
+        ).toStrictEqual([
+            'value=false',
+            'parentValue=true',
+            'string=false',
+            'number=false',
+            'boolean=false',
+            'object=false',
+            'array=false',
+            'function=false',
+            'undefined=false',
+            'null=false'
+        ]);
+    });
+
+    // 0007 proposals 1 + 3: parent-value visibility after one and two levels.
+    test('nested handlers read the parent value from args.parentValue', () => {
+        // One level: parentValue is the top-level input
+        expect(
+            typeSwitch('TOP', {
+                number: ({ parentValue }) => parentValue,
+                string: ({ number }) => number(1)
+            })
+        ).toBe('TOP');
+        // Two levels: parentValue is the IMMEDIATE parent (here the number 1
+        // dispatched one level up), not the root value
+        expect(
+            typeSwitch('L1', {
+                string: (args: any) => (args.value === 'L1' ? args.number(1) : `${args.value}<${args.parentValue}`),
+                number: (args: any) => args.string('L2')
+            })
+        ).toBe('L2<1');
     });
 
     test('nested helper receives the sibling helpers so chains keep working', () => {
@@ -302,31 +347,54 @@ describe('Type Switch Checking', () => {
         ).toBe('DEF:"via-default"');
     });
 
-    // Helpers only exist for declared keys, so referencing an absent case throws.
-    test('throws when delegating to a case key that was never declared', () => {
-        expect(() => typeSwitch('x', { string: ({ number }: any) => number(5) })).toThrow(TypeError);
+    // 0007 proposal 1: undeclared canonical names never throw - they resolve
+    // through `default`. Only the non-canonical `default` key itself is absent
+    // when undeclared (it is not part of the canonical eight).
+    test('undeclared canonical helpers resolve through default; absent default key still throws', () => {
+        // No `number` key and no default: the helper resolves to undefined
+        expect(typeSwitch('x', { string: ({ number }: any) => number(5) })).toBeUndefined();
+        // With a default declared, the undeclared `number` helper lands on it
+        expect(
+            typeSwitch('x', { string: (args: any) => args.number(2), default: ({ value }: any) => `D:${value}` })
+        ).toBe('D:2');
+        // `default` is not canonical: calling it when undeclared is still a TypeError
         expect(() => typeSwitch('x', { string: (args: any) => args.default(1) })).toThrow(/is not a function/);
+    });
+
+    // 0007 proposal 2: extra declared keys keep their forced routing, and a
+    // static (non-function) extra value comes back raw through the helper -
+    // the top-level rule at the dispatch level (0007 proposal 4).
+    test('extra declared keys force-route; static extra values return raw through helpers', () => {
+        // 'date' is not a canonical type name: the helper dispatches to the
+        // declared `date` case regardless of the forwarded value
+        expect(
+            typeSwitch('x', {
+                string: ({ date }: any) => date(new Date(0)),
+                date: ({ value }: any) => value.toISOString()
+            })
+        ).toBe('1970-01-01T00:00:00.000Z');
+        // A static extra value returned through its helper matches the top-level raw rule
+        expect(typeSwitch('x', { string: ({ wat }: any) => wat(1), wat: 'W-RAW' })).toBe('W-RAW');
     });
 });
 
 /**
  * Perf-wave contract pins for the reworked dispatcher.
  *
- * The args object is still built EAGERLY - one closure per own enumerable case key,
- * `value` inserted first - so its shape is byte-identical to the pre-optimisation
- * build (verified against the previous implementation by a 480-check fingerprint
- * parity run, plus the cumulative mutation probes from that same verification). The
- * lazy `Object.defineProperty` and lazy `Proxy` args variants both measured
- * slower (0.63x and 0.07x-0.12x on the nested / spread paths) and are gone, which
- * is what the shape assertions below lock in.
+ * The args object is built EAGERLY - `value` and `parentValue` first, then the
+ * eight canonical helper closures in fixed order, then one closure per remaining
+ * declared case key - so its shape is deterministic (the shape assertions below
+ * lock it in). The lazy `Object.defineProperty` and lazy `Proxy` args variants
+ * both measured slower (0.63x and 0.07x-0.12x on the nested / spread paths) and
+ * are gone.
  *
- * What did change, and is pinned here:
+ * What changed with 0007, and is pinned here:
  * - a non-callable (static) case returns without building args, so it reads ONLY
  *   the matched case value;
- * - a function case reads the matched value twice (lookup + helper loop) and every
- *   other value exactly once;
- * - nested delegation still hands over `{ ...args, value }` and keeps the exact
- *   `caseHandler is not a function` TypeError text.
+ * - helpers capture `cases` lazily, so a function case reads the matched value
+ *   ONCE (the lookup) and no other key at build time;
+ * - nested delegation routes through the full match-or-`default` logic and hands
+ *   a static case value back raw instead of throwing.
  */
 describe('Type Switch Args Shape And Dispatch Side Effects', () => {
     test('Args keys, symbols, prototype and descriptors match the eager build', () => {
@@ -340,19 +408,31 @@ describe('Type Switch Args Shape And Dispatch Side Effects', () => {
             string: () => 's'
         } as any);
 
-        // `value` is inserted first, then one helper per case key in cases order
-        expect(Object.keys(args)).toEqual(['value', 'number', 'string']);
+        // `value` and `parentValue` are inserted first, then the canonical helpers
+        expect(Object.keys(args)).toEqual(CANONICAL_KEYS);
         expect(Object.getOwnPropertySymbols(args)).toEqual([]);
         expect(Object.getPrototypeOf(args)).toBe(Object.prototype);
-        expect({ ...args }).toEqual({ value: 42, number: expect.any(Function), string: expect.any(Function) });
+        expect({ ...args }).toStrictEqual({
+            value: 42,
+            parentValue: undefined,
+            string: expect.any(Function),
+            number: expect.any(Function),
+            boolean: expect.any(Function),
+            object: expect.any(Function),
+            array: expect.any(Function),
+            function: expect.any(Function),
+            undefined: expect.any(Function),
+            null: expect.any(Function)
+        });
         expect(Object.getOwnPropertyDescriptor(args, 'value')).toEqual({ value: 42, writable: true, enumerable: true, configurable: true });
+        expect(Object.getOwnPropertyDescriptor(args, 'parentValue')).toEqual({ value: undefined, writable: true, enumerable: true, configurable: true });
 
         const helper = Object.getOwnPropertyDescriptor(args, 'number')!;
         expect(typeof helper.value).toBe('function');
         expect({ writable: helper.writable, enumerable: helper.enumerable, configurable: helper.configurable }).toEqual({ writable: true, enumerable: true, configurable: true });
     });
 
-    test('Integer case keys enumerate first, then value, then the declared case order', () => {
+    test('Integer extra case keys sort first (JS object key order), then canonical, then the rest in cases order', () => {
         // A lower-cased class name resolves through typeName(), so the `a` case matches
         class a {}
 
@@ -363,7 +443,9 @@ describe('Type Switch Args Shape And Dispatch Side Effects', () => {
             B: () => 'b'
         } as any);
 
-        expect(keys).toEqual(['2', 'value', 'a', 'string', 'B']);
+        // '2' is an array-index-like key: JS enumerates integer keys before string
+        // keys regardless of insertion order
+        expect(keys).toEqual(['2', ...CANONICAL_KEYS, 'a', 'B']);
     });
 
     test('Nested delegation hands the next case a fresh args object carrying the new value', () => {
@@ -375,15 +457,18 @@ describe('Type Switch Args Shape And Dispatch Side Effects', () => {
         expect(result).toEqual(['x', 'string']);
     });
 
-    test('A nullish nested case value hands back undefined', () => {
-        expect(typeSwitch(42, { number: (args: any) => args.date(), date: null } as any)).toBeUndefined();
+    test('A nullish extra case value comes back raw through the helper (top-level rule)', () => {
+        // `date: null` matches the forced lookup and, being non-callable, is
+        // returned raw - no longer the old `caseHandler?.()` undefined
+        expect(typeSwitch(42, { number: (args: any) => args.date(), date: null } as any)).toBeNull();
     });
 
-    test('A non-callable nested case value throws the caseHandler TypeError', () => {
+    test('Delegating to a static case value returns the raw value (0007 proposal 4)', () => {
+        // `string: 'static'` is legal at the top level; through a helper it now
+        // matches the same raw rule instead of throwing `caseHandler is not a function`
         const cases = { number: (args: any) => args.string('x'), string: 'static' } as any;
 
-        expect(() => typeSwitch(42, cases)).toThrow(TypeError);
-        expect(() => typeSwitch(42, cases)).toThrow('caseHandler is not a function');
+        expect(typeSwitch(42, cases)).toBe('static');
     });
 
     test('A static case reads only the matched case value and never builds args', () => {
@@ -403,7 +488,7 @@ describe('Type Switch Args Shape And Dispatch Side Effects', () => {
         expect(reads).toEqual(['number']);
     });
 
-    test('A function case reads the matched value twice and every other value once', () => {
+    test('A function case reads only the matched case value (helpers capture cases lazily)', () => {
         const reads: string[] = [];
         const cases = {
             get number() {
@@ -417,12 +502,12 @@ describe('Type Switch Args Shape And Dispatch Side Effects', () => {
         };
 
         expect(typeSwitch(42, cases as any)).toBe(42);
-        expect(reads).toEqual(['number', 'number', 'string']);
+        expect(reads).toEqual(['number']);
     });
 
     test('Handlers may delete and add args members; added keys enumerate last', () => {
         expect(typeSwitch(42, { number: (args: any) => { delete args.string; return ['string' in args, typeof args.string]; }, string: () => 's' } as any)).toEqual([false, 'undefined']);
-        expect(typeSwitch(42, { number: (args: any) => { args.extra = 'E'; return Object.keys(args); }, string: () => 's' } as any)).toEqual(['value', 'number', 'string', 'extra']);
+        expect(typeSwitch(42, { number: (args: any) => { args.extra = 'E'; return Object.keys(args); }, string: () => 's' } as any)).toEqual([...CANONICAL_KEYS, 'extra']);
     });
 
     test('An unmatched value with no default case returns undefined', () => {

@@ -5,8 +5,13 @@
  * a value was built from.
  */
 
-/** Signature: returns the constructor function of any instance. */
-type ClassConstructor = <T extends new (...args: any[]) => InstanceType<T>>(instance: T) => InstanceType<T>;
+/**
+ * Signature: returns the constructor function behind any instance (docs/issues/0011 P2 —
+ * exported; the pre-export shape `<T extends new (...args: any[]) => InstanceType<T>>`
+ * declared the OPPOSITE direction — constructor in, instance out — while the
+ * implementation and JSDoc both take an instance and return its constructor).
+ */
+export type ClassConstructor = <T>(instance: T) => new (...args: any[]) => T;
 
 /**
  * Returns the constructor function behind `instance`.

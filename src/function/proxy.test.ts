@@ -4,8 +4,9 @@ import { functionProxy, stringSwitch } from '@presource/core';
  * Contract under test: `functionProxy(callback)` (src/function/proxy.ts).
  *
  * `currentKey` / `throughGetQuery` live in the factory closure and are per
- * `functionProxy` call (pinned below). The TODO on `functionProxy` records that they are
- * only cleared by a call, so an unconsumed read leaks its key into the next call. The
+ * `functionProxy` call (pinned below). The design note on `functionProxy` records that
+ * they are only cleared by a call ON PURPOSE — the "stale" key is the mechanism
+ * `functionChain` relies on (see src/function/chain.test.ts). The
  * `get` trap returns `callback(...) || target`, so a falsy trigger result leaks the
  * RAW unproxied target function, and a later call still reports the stale key.
  * The `set` trap must return a truthy value or the assignment throws.

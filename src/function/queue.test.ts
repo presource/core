@@ -7,12 +7,13 @@ import { functionQueue } from '@presource/core';
  * collected before the first one runs. Each item is executed inside its own
  * `functionDelay(cb, item.delay || 0)`, so a per-item `delay` gates that item only.
  *
- * Two behaviours callers must know about (pinned below, source left untouched):
- * - `busy` (the closure flag inside `functionQueue`) is only cleared by `continueQueue`,
- *   so a drained queue leaves it `true` and never processes a later enqueue (the guard
- *   clause at the top of `processQueue`).
- * - a falsy entry is shifted and skipped without calling `continueQueue` (the shift happens
- *   before the `if (callback)` guard), which stalls the same queue for the very same reason.
+ * REUSE (docs/issues/0002, fixed): `busy` lives on `memory` and is released when a
+ * pass drains (empty-queue branch), when a falsy entry is skipped, and by every
+ * teardown — a drained or killed queue accepts a follow-up batch. `kill()` sets a
+ * `killed` flag (checked at the top of the processor, cleared by the next enqueue)
+ * so no deferred pass fires `complete` after a kill. A `null`/`undefined` entry is
+ * read null-safely at the delay peek, shifted, and skipped without firing
+ * `execute`; it neither throws nor stalls.
  *
  * CURRENT BEHAVIOUR: a REJECTED async item no longer wedges the queue. It is
  * reported through `execute` as `{ queue, response: undefined, error }` and the queue
@@ -234,7 +235,7 @@ describe('How to use Function Queue - ability to queue function in a list', () =
         expect(orderB).toStrictEqual(['a', 'b', 'c']);
     });
 
-    it('kills the queue without running the pending items', () => {
+    it('kills the queue silently — the deferred pass fires no complete', () => {
         const complete = vi.fn();
         const queue = functionQueue({ complete });
         const item = () => 'never';
@@ -247,9 +248,27 @@ describe('How to use Function Queue - ability to queue function in a list', () =
         expect(queue().queue).toStrictEqual([]);
 
         vi.runAllTimers();
-        // The item never ran, but the `complete` listener still fires because the
-        // deferred `processQueue` finds an empty queue (its empty-queue branch).
-        expect(complete).toHaveBeenCalledTimes(1);
+        // docs/issues/0002 flip: the deferred `processQueue` now hits the `killed`
+        // flag and stays SILENT — the item never ran AND `complete` never fired.
+        expect(complete).toHaveBeenCalledTimes(0);
+    });
+
+    it('kill then enqueue: the item runs and the earlier complete never fired', () => {
+        // docs/issues/0002 "tests to add": kill leaves the queue USABLE — the
+        // killed flag is cleared by the next enqueue, which starts a fresh pass.
+        const seen: string[] = [];
+        const queue = functionQueue({ complete: () => seen.push('complete') });
+
+        queue(() => seen.push('dropped'));
+        queue.kill();
+
+        // No deferred pass may report completion for the killed queue
+        vi.runAllTimers();
+        expect(seen).toStrictEqual([]);
+
+        queue(() => seen.push('revived'));
+        vi.runAllTimers();
+        expect(seen).toStrictEqual(['revived', 'complete']);
     });
 
     it('kill on a queue that never enqueued anything is completely silent', () => {
@@ -285,6 +304,23 @@ describe('How to use Function Queue - ability to queue function in a list', () =
         expect(order).toStrictEqual(['complete', 'complete']);
     });
 
+    it('done after kill: the explicit done() still fires complete exactly once', () => {
+        // The `killed` flag silences only the DEFERRED processor passes — `done()` is an
+        // explicit call that bypasses the flag, so its `complete` fires (exactly once:
+        // kill's teardown already emptied the queue, and the lingering enqueue timer
+        // stays silent on the killed flag).
+        const complete = vi.fn();
+        const queue = functionQueue({ complete });
+
+        queue(() => 'item');
+        queue.kill();
+        queue.done();
+
+        vi.runAllTimers();
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(complete).toHaveBeenNthCalledWith(1);
+    });
+
     it('returns the mutable internal memory when called without arguments', () => {
         const listener = { execute: () => undefined, complete: () => undefined };
         const queue = functionQueue(listener);
@@ -293,7 +329,9 @@ describe('How to use Function Queue - ability to queue function in a list', () =
         // Same object on every read, and the listener is stored by reference
         expect(memory).toBe(queue());
         expect(memory.queue).toBe(queue().queue);
-        expect(Object.keys(memory)).toStrictEqual(['queue', 'on']);
+        // `busy` moved onto memory (docs/issues/0002) so the teardown helpers can
+        // release it — the key list grew by exactly that one key.
+        expect(Object.keys(memory)).toStrictEqual(['queue', 'on', 'busy']);
         expect(memory.on).toBe(listener);
 
         // The default listener is an empty object
@@ -334,25 +372,30 @@ describe('How to use Function Queue - ability to queue function in a list', () =
         expect(order).toStrictEqual(['a']);
     });
 
-    it('leaves an empty queue after processing, then stops processing new items', () => {
+    it('processes a follow-up batch after the queue drained (reusable)', () => {
+        // docs/issues/0002 flip: the drain now releases `busy` (empty-queue
+        // branch), so this used-to-stall item RUNS, and the second drain fires
+        // `complete` exactly once per drain.
         const order: string[] = [];
-        const queue = functionQueue();
+        const complete = vi.fn();
+        const queue = functionQueue({ complete });
 
         queue(() => order.push('A'));
         vi.runAllTimers();
         expect(order).toStrictEqual(['A']);
         expect(queue().queue).toStrictEqual([]);
 
-        // The drain never resets `busy`, so this item is stored but never run
-        const pending = () => order.push('B');
-        queue(pending);
+        queue(() => order.push('B'));
         vi.runAllTimers();
-        expect(order).toStrictEqual(['A']);
-        expect(queue().queue.length).toBe(1);
-        expect(queue().queue[0]).toBe(pending);
+        expect(order).toStrictEqual(['A', 'B']);
+        expect(complete).toHaveBeenCalledTimes(2);
     });
 
-    it('queue.ts:85 — a falsy entry is shifted and skipped without any listener firing', () => {
+    it('a falsy entry is shifted, skipped silently, and the queue continues', () => {
+        // docs/issues/0002 flip: `0` is falsy but destructurable — the null-safe
+        // delay peek schedules a zero-delay pass, the shift consumes the entry,
+        // and the `if (callback)` guard skips it WITHOUT firing `execute` (it was
+        // never executed), then continues to `itemA` instead of stalling.
         const execute = vi.fn();
         const complete = vi.fn();
         const queue = functionQueue({ execute, complete });
@@ -361,41 +404,40 @@ describe('How to use Function Queue - ability to queue function in a list', () =
 
         queue(itemA);
         const memory = queue();
-        // `0` is falsy but still destructurable, so `const { delay } = queue[0]`
-        // succeeds, the shift happens, and `if (callback)` takes the false branch
         memory.queue.unshift(0);
 
         vi.runAllTimers();
 
-        expect(order).toStrictEqual([]);
-        expect(execute).toHaveBeenCalledTimes(0);
-        expect(complete).toHaveBeenCalledTimes(0);
-        // The falsy entry was consumed, `itemA` remains, and the queue is stalled
-        expect(memory.queue.length).toBe(1);
-        expect(memory.queue[0]).toBe(itemA);
+        expect(order).toStrictEqual(['A']);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(execute).toHaveBeenNthCalledWith(1, { queue: itemA, response: 1 });
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(memory.queue).toStrictEqual([]);
 
-        // A later enqueue cannot revive it because `continueQueue` never ran
+        // The queue stayed alive: a later enqueue runs too
         queue(() => order.push('B'));
         vi.runAllTimers();
-        expect(order).toStrictEqual([]);
-        expect(memory.queue.length).toBe(2);
+        expect(order).toStrictEqual(['A', 'B']);
     });
 
-    it('queue.ts:85 — a null entry throws while reading its delay and is left in place', () => {
+    it('a null entry does not throw and the remaining items are processed', () => {
+        // docs/issues/0002 flip: `const { delay } = queue[0]` used to throw a
+        // TypeError on a `null` head before its guard could skip it. The peek is
+        // now null-safe, the entry is shifted and skipped, and the rest drains.
         const execute = vi.fn();
         const queue = functionQueue({ execute });
         const order: string[] = [];
+        const itemA = () => order.push('A');
 
-        queue(() => order.push('A'));
+        queue(itemA);
         const memory = queue();
         memory.queue.unshift(null);
 
-        // `const { delay } = queue[0]` in `processQueue` throws on a `null` entry
-        expect(() => vi.runAllTimers()).toThrow(TypeError);
-        expect(order).toStrictEqual([]);
-        expect(execute).toHaveBeenCalledTimes(0);
-        // Nothing was shifted, so both entries survive
-        expect(memory.queue.length).toBe(2);
+        expect(() => vi.runAllTimers()).not.toThrow();
+        expect(order).toStrictEqual(['A']);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(execute).toHaveBeenNthCalledWith(1, { queue: itemA, response: 1 });
+        expect(memory.queue).toStrictEqual([]);
     });
 
     // ------------------------------------------------------------------
@@ -553,18 +595,18 @@ describe('How to use Function Queue - ability to queue function in a list', () =
         queue.kill();
         seen.push('killed');
 
-        // PINNED CONTRACT (unchanged by the rejection-handling change, which only added the
-        // twin of the settlement handler): `kill()` clears pending items but does not
-        // cancel a promise that is already in flight. When it settles, the registered
-        // handler still fires `execute`, releases `busy`, and the now-empty queue
-        // fires `complete` — so `kill()` is not silent for an in-flight item.
+        // PINNED CONTRACT (updated by docs/issues/0002): `kill()` clears pending items
+        // but does not cancel a promise that is already in flight. When it settles, the
+        // registered handler still fires `execute` and releases `busy` — but the
+        // `killed` flag silences the drain report, so `complete` does NOT fire: kill is
+        // silent even for an in-flight item, and the queue stays usable.
         release();
         await vi.runAllTimersAsync();
 
-        expect(seen).toStrictEqual(['start', 'killed', 'end', 'execute', 'complete']);
+        expect(seen).toStrictEqual(['start', 'killed', 'end', 'execute']);
         expect(execute).toHaveBeenCalledTimes(1);
         expect(execute).toHaveBeenNthCalledWith(1, { queue: inFlight, response: undefined });
-        expect(complete).toHaveBeenCalledTimes(1);
+        expect(complete).toHaveBeenCalledTimes(0);
         expect(queue().queue).toStrictEqual([]);
     });
 });

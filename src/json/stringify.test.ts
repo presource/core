@@ -42,16 +42,20 @@ describe('jsonStringify', () => {
         expect(jsonStringify(-0)).toBe('0');
     });
 
-    // `JSON.stringify(undefined)` returns the value `undefined`, not the string "undefined".
-    test('should return undefined (not a string) for undefined input', () => {
-        expect(jsonStringify(undefined)).toBeUndefined();
+    // `JSON.stringify(undefined)` returns the value `undefined`, not the string "undefined" —
+    // `jsonStringify` coerces those top-level cases to the string 'undefined' so the declared
+    // `string` return type holds (issue 0011 P1 row).
+    test('should coerce a top-level undefined input to the string "undefined"', () => {
+        expect(jsonStringify(undefined)).toBe('undefined');
     });
 
-    test('should return undefined for top-level symbol and function inputs', () => {
-        expect(jsonStringify(Symbol('s'))).toBeUndefined();
-        expect(jsonStringify(function named() {})).toBeUndefined();
+    test('should coerce top-level symbol and function inputs to the string "undefined"', () => {
+        expect(jsonStringify(Symbol('s'))).toBe('undefined');
+        expect(jsonStringify(function named() {})).toBe('undefined');
         // Arrow functions have no own enumerable properties either.
-        expect(jsonStringify(() => 1)).toBeUndefined();
+        expect(jsonStringify(() => 1)).toBe('undefined');
+        // An object whose toJSON returns undefined serializes to the same string
+        expect(jsonStringify({ toJSON: () => undefined })).toBe('undefined');
     });
 
     // Object keys whose values are undefined / functions are dropped; array slots become null.

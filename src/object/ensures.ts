@@ -16,12 +16,13 @@ import { typeSwitch } from '../type';
  * name - only a literal `{}` reaches the "object" bucket:
  * - **function**: Invoked recursively; the return value is coerced.
  * - **plain object**: Returned as-is (same reference, no clone).
+ * - **constructor-less** (`''` name - null-prototype objects, anonymous-class
+ *   instances): treated like plain objects and returned as-is (0006 option B -
+ *   they no longer collapse into the `"null"` bucket).
  * - **array**: Converted to an object with numeric string keys (`"0"`, `"1"`, ...).
  * - **undefined**: Returns `{}`.
- * - **everything else** (primitives, `null`, class instances, built-ins, prototype-less
- *   objects): Wrapped as `{ [toString(value)]: value }`. A prototype-less object has no
- *   constructor, so `typeSwitch` routes it to the "null" bucket and `toString` hands back
- *   the `"null"` sentinel - the result is keyed `"null"`.
+ * - **everything else** (primitives, `null`, class instances, built-ins):
+ *   Wrapped as `{ [toString(value)]: value }`.
  *
  * @param unknown - The value to coerce. Defaults to `undefined`.
  * @returns A plain object representation of the input.
@@ -33,6 +34,9 @@ export const objectEnsures = (unknown?: any): { [key: string]: any } =>
     function: () => objectEnsures(unknown()),
     // If it is an Object, it is returned as it is
     object: () => unknown,
+    // Constructor-less values (null-prototype objects, anonymous-class instances)
+    // resolve to the '' name and behave like plain objects: returned as-is
+    '': () => unknown,
     // If it is an Array, re-index its entries onto object keys
     array: () => {
       const result: any = {};

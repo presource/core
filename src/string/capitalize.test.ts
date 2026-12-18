@@ -1,16 +1,15 @@
 import { stringCapitalize } from '@presource/core';
 
 /**
- * Contract source: src/string/capitalize.ts (lines 19-29).
+ * Contract source: src/string/capitalize.ts (lines 19-30).
  *
  * Behaviour nailed down here:
  * - `value.split(' ')` means ONLY the ASCII space separates words: tabs and
  *   newlines stay inside a single "word".
  * - Empty words (consecutive / leading / trailing spaces) short-circuit at line 21.
- * - A negative `letter` is rebased ONCE (the `if (letter < 0) letter += length`
- *   statement below the TODO) and then
- *   mutates the shared parameter for every following word. Known upstream bug,
- *   tracked by the TODO at capitalize.ts:24 - tests pin the ACTUAL output.
+ * - A negative `letter` is rebased PER WORD through the local `pos` (capitalize.ts:26),
+ *   so every word counts from the end independently — the docs/issues/0011 P1 fix; the
+ *   old cross-word mutation pinned here used to leak the first word's index.
  * - `charAt` returns '' for out-of-range indexes, so those words come back unchanged.
  */
 describe('stringCapitalize', () => {
@@ -89,12 +88,12 @@ describe('stringCapitalize', () => {
         expect(stringCapitalize('a1c', 1)).toBe('a1c');
     });
 
-    test('negative index is rebased on the first word then reused for the rest', () => {
-        // 'hello': -1 + 5 === 4 -> 'hellO'; 'world' then reuses the already-resolved 4 -> 'worlD'
+    test('negative index rebases from the end of EVERY word independently', () => {
+        // 'hello': -1 + 5 === 4 -> 'hellO'; 'world' rebases its OWN length: -1 + 5 === 4 -> 'worlD'
         expect(stringCapitalize('hello world', -1)).toBe('hellO worlD');
-        // 'hi': -1 + 2 === 1 -> 'hI'; 'there' then uses index 1 -> 'tHere' (capitalize.ts:24 bug)
-        expect(stringCapitalize('hi there', -1)).toBe('hI tHere');
-        // 'ab': -2 + 2 === 0 -> 'Ab'; every later word now targets index 0
+        // 'hi': -1 + 2 === 1 -> 'hI'; 'there': -1 + 5 === 4 -> 'therE' (0011 P1 fix: no shared index)
+        expect(stringCapitalize('hi there', -1)).toBe('hI therE');
+        // 'ab': -2 + 2 === 0 -> 'Ab'; every word rebases to its own index 0 the same way
         expect(stringCapitalize('ab cd ef', -2)).toBe('Ab Cd Ef');
         // All one-letter words rebase to 0 and stay at 0
         expect(stringCapitalize('a b c', -1)).toBe('A B C');
@@ -103,21 +102,22 @@ describe('stringCapitalize', () => {
     test('negative index on short words', () => {
         // Single-letter word: -1 + 1 === 0 -> the only character is uppercased
         expect(stringCapitalize('x', -1)).toBe('X');
-        // 'xy' rebases to 1 -> 'xY'; 'z' then has no character at index 1 -> unchanged
-        expect(stringCapitalize('xy z', -1)).toBe('xY z');
+        // 'xy' rebases to 1 -> 'xY'; 'z' rebases to its own 0 -> 'Z'
+        expect(stringCapitalize('xy z', -1)).toBe('xY Z');
     });
 
     test('negative index larger than the word length clamps through slice', () => {
         // 'hello': -10 + 5 === -5 -> slice(0, -5) === '' + charAt(-5) === '' + slice(-4) === 'ello'
-        // The mutated -5 is then reused for 'world': -5 + 5 === 0 -> 'World'
-        expect(stringCapitalize('hello world', -10)).toBe('ello World');
+        // 'world' clamps the SAME way through its own length: -10 + 5 === -5 -> slice(-4) === 'orld'
+        expect(stringCapitalize('hello world', -10)).toBe('ello orld');
     });
 
     test('unicode letters uppercase and astral pairs count as two code units', () => {
         expect(stringCapitalize('élan bico')).toBe('Élan Bico');
         // Default index 0 is the BMP 'a'; the astral pair is left intact
         expect(stringCapitalize('a😀b c')).toBe('A😀b C');
-        // -1 resolves to code-unit index 3 (length is 4, not 3) which is the 'b'
-        expect(stringCapitalize('a😀b c', -1)).toBe('a😀B c');
+        // -1 resolves to code-unit index 3 in 'a😀b' (length 4) which is the 'b';
+        // 'c' rebases to its own index 0 -> 'C'
+        expect(stringCapitalize('a😀b c', -1)).toBe('a😀B C');
     });
 });

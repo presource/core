@@ -22,7 +22,7 @@
  *   continuing pass always stores `undefined` — a callback can never observe a defined
  *   `result` (docs/issues/0004).
  */
-type Argument = {
+export type Argument = {
   callback: Callback;
   index: number;
   length: number;
@@ -38,7 +38,7 @@ type Argument = {
  * @returns The iteration result.  Returning a non-`undefined` value
  *          signals success and immediately breaks the loop.
  */
-type Callback = (args: Argument) => any;
+export type Callback = (args: Argument) => any;
 
 /**
  * Shared signature for the (synchronous) for-loop builder: accepts a
@@ -49,7 +49,7 @@ type Callback = (args: Argument) => any;
  * @param start - Optional starting index (defaults to `0`).
  * @returns The final result value after the loop completes.
  */
-type Structure = (
+export type Structure = (
   length: number,
   callback: Callback,
   start?: number,
@@ -113,7 +113,7 @@ export const loopFor: Structure = (length, callback, start = 0) => {
  * @param start - Optional starting index (defaults to `0`).
  * @returns A promise that resolves to the final result value.
  */
-type StructureAsync = (
+export type StructureAsync = (
   length: number,
   callback: Callback,
   start?: number,

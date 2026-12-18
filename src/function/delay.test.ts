@@ -4,10 +4,12 @@ import { functionDelay } from '@presource/core';
  * Contract under test: `functionDelay(callback, delay = 0)` (src/function/delay.ts).
  *
  * It is a thin `setTimeout` wrapper: the callback receives exactly one argument,
- * `{ delay }`, whose `delay(time)` helper schedules ANOTHER independent timer, and there
- * is no cancel API for that self-rescheduling chain (see the `functionDelay` TODO).
+ * `{ delay }`, whose `delay(time)` helper schedules ANOTHER independent timer and
+ * RETURNS that timer's handle — a self-rescheduling chain can be stopped from
+ * outside by capturing it (docs/issues/0011 P3; the handle used to be dropped).
  * The callback's return value is discarded; `functionDelay` itself hands back the raw
- * `setTimeout` handle, an identity no test pins (the test below only rules the result out).
+ * `setTimeout` handle of the INITIAL timer, an identity no test pins (the test below
+ * only rules the callback result out).
  */
 describe('Delaying Function', () => {
     // Vitest fake timers (the repo is vitest-only): the whole suite runs on a mocked clock
@@ -123,6 +125,28 @@ describe('Delaying Function', () => {
 
         vi.advanceTimersByTime(1000);
         expect(countdown).toStrictEqual([3, 2, 1]);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    test('the reschedule helper returns the new handle, so the rescheduled run is cancellable', () => {
+        const spy = vi.fn();
+        let captured: any;
+        functionDelay(({ delay }) => {
+            // First run captures the rescheduled timer's handle; any LATER run proves life
+            if (captured === undefined) captured = delay(50);
+            else spy();
+        }, 10);
+
+        vi.advanceTimersByTime(10);
+        // The first run rescheduled once and did not fire again
+        expect(spy).toHaveBeenCalledTimes(0);
+        expect(vi.getTimerCount()).toBe(1);
+
+        // Cancelling the captured handle stops the self-rescheduled run
+        // (docs/issues/0011 P3 — the helper's handle used to be dropped)
+        clearTimeout(captured);
+        vi.advanceTimersByTime(50);
+        expect(spy).toHaveBeenCalledTimes(0);
         expect(vi.getTimerCount()).toBe(0);
     });
 

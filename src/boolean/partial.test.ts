@@ -7,8 +7,9 @@ import { booleanPartialFalse, booleanPartialTrue } from '@presource/core';
  * - The nested-object rule (the `object:` branch of `booleanPartialTrue` and of
  *   `booleanPartialFalse` in partial.ts) is IDENTICAL in both helpers:
  *   `booleanPartialTrue(nested)` is used for recursion and an EMPTY nested object is
- *   hard-coded to `true`. booleanPartialFalse therefore never recurses into itself -
- *   documented upstream by the TODO at partial.ts:51. Observable consequence:
+ *   hard-coded to `true`. booleanPartialFalse therefore never recurses into itself —
+ *   a DECIDED contract, documented at the object branch in partial.ts (the old TODO
+ *   resolved there; docs/issues/0011 caution row). Observable consequence:
  *   `booleanPartialFalse({ a: { b: true, c: true } })` is `false` (a truthy-looking nested
  *   value cannot be a "false" signal), even though recursing into `booleanPartialFalse` instead would make it `true`.
  * - `booleanCases` short-circuits the walk as soon as the inner callback returns a
@@ -159,7 +160,7 @@ describe('booleanPartialFalse test', () => {
         expect(booleanPartialFalse({ a: () => 1, b: () => 0 })).toBe(true);
     });
 
-    test('nested objects keep the booleanPartialTrue recursion (partial.ts:51 TODO)', () => {
+    test('nested objects keep the booleanPartialTrue recursion (decided contract, partial.ts)', () => {
         expect(booleanPartialFalse({ a: false })).toBe(true);
         expect(booleanPartialFalse({ a: { b: false, c: true } })).toBe(true);
         expect(booleanPartialFalse({ a: { b: true, c: false } })).toBe(true);

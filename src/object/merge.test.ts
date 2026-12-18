@@ -239,11 +239,12 @@ describe('objectMerge', () => {
         expect(result.a).not.toBe(source.a);
     });
 
-    it('should throw when an argument is null or undefined', () => {
-        // `objectMerge` runs `objectEach` on every argument, and objectEach walks `Object.keys`
+    it('should throw the named objectEach guard when an argument is null or undefined', () => {
+        // `objectMerge` runs `objectEach` on every argument, and objectEach's named nullish
+        // guard (issue 0010 row 11) replaced the engine's Object.keys message.
         expect(() => objectMerge({ a: 1 }, null as any)).toThrow(TypeError);
-        expect(() => objectMerge({ a: 1 }, null as any)).toThrow('Cannot convert undefined or null to object');
-        expect(() => objectMerge({ a: 1 }, undefined as any)).toThrow('Cannot convert undefined or null to object');
+        expect(() => objectMerge({ a: 1 }, null as any)).toThrow('objectEach: object is null or undefined');
+        expect(() => objectMerge({ a: 1 }, undefined as any)).toThrow('objectEach: object is null or undefined');
     });
 
     it('should blow the stack on a two-sided cycle instead of tracking visited objects', () => {

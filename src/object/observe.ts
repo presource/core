@@ -83,6 +83,13 @@ type Level = {
  * params object, and the observer never writes into an array it has already handed out, so a
  * callback may retain `args` (and mutate `args.path`) without affecting later events.
  *
+ * __Reads are NOT side-effect free.__ The `get` trap materializes on read: a missing key is
+ * written to the target as `{}` (so deep chains like `observed.a.b.c = 1` can continue) and an
+ * inherited key (e.g. `constructor`) is copied onto the target as an own property. Pure
+ * inspection therefore mutates the observed object — `dataList` is built on top of this
+ * behavior, so changing it would change dataList's auto-vivification contract too. Pinned by
+ * the `get`-materialization tests in src/object/observe.test.ts.
+ *
  * @param item - The object to observe.
  * @param callback - Invoked on every `get` or `set` with full context.
  * @param chain - Internal state for depth and path tracking. Defaults to `{ depth: 0, path: [] }`.
@@ -154,8 +161,12 @@ export const objectObserve: ObjectObserve = (item, callback, chain = { depth: 0,
             // Fire the observer with this event's payload
             callback({ key, value, current, object, method, depth: level.depth, path });
 
-            // A Proxy set trap must report success, otherwise the write is rejected
-            return true;
+            // Report success WITHOUT asking `objectProxy` to re-assign: a nullish trap result
+            // means "no opinion" (see the set-trap contract in src/object/proxy.ts), and the
+            // write above already landed. Returning `true` would make objectProxy perform a
+            // second `object[key] = value` after the callback ran, clobbering any replacement
+            // the callback made; a falsish result would throw in strict mode.
+            return;
         }
     });
 

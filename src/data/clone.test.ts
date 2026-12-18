@@ -1,14 +1,13 @@
 import { dataClone } from '@presource/core';
 
 /**
- * Contract source: `src/data/clone.ts`.
+ * Contract source: `src/data/clone.ts` (2026-12-18 rewrite — issue 0009 option B).
  *
- * `dataClone` dispatches on the `Array.isArray` / `isObject` predicates, so ONLY arrays and
- * plain objects (`constructor === Object`) are rebuilt. Everything else — Date, Map, Set, WeakMap,
- * RegExp, class instances, boxed primitives, functions, symbols, bigints and prototype-less
- * objects — skips both guards and is handed back BY REFERENCE from the final return.
- * (The "old `array`/`object` case" wording in the source comments refers to the `typeSwitch`
- * dispatch this replaced.)
+ * Cloned into fresh containers (each on its own prototype): arrays, plain objects, class
+ * instances, prototype-less objects, Date, RegExp, Map, Set, WeakMap (values only — keys keep
+ * identity) and boxed primitives. Shared by reference: functions, primitives, symbols, bigints.
+ * Cycles clone successfully through the per-call WeakMap cache, and a source object reached
+ * twice in one tree collapses to a single cloned instance.
  */
 describe('Data cloning', () => {
     test('Cloning primitive datas', () => {
@@ -46,7 +45,7 @@ describe('dataClone primitives and nullish values', () => {
         expect(dataClone(NaN)).toBe(NaN);
     });
 
-    // BigInt and Symbol have no `object`/`array` typeName, so the default branch returns them.
+    // BigInt and Symbol are leaves: no container is rebuilt around them.
     test('should return bigint and symbol primitives unchanged', () => {
         const symbol = Symbol('tag');
         expect(dataClone(10n)).toBe(10n);
@@ -55,17 +54,43 @@ describe('dataClone primitives and nullish values', () => {
         expect(dataClone({ s: symbol }).s).toBe(symbol);
     });
 
-    // Boxed primitives keep their constructor name capitalization ("String"/"Number"/"Boolean"),
-    // which never matches the `string`/`number`/`boolean` case keys, so identity is preserved.
-    test('should return boxed primitives by reference', () => {
+    // Boxed primitives are CLONED (issue 0009 option B): a fresh wrapper around the same
+    // unwrapped value, never the source instance.
+    test('should clone boxed primitives into fresh wrappers', () => {
         const boxedString = new String('x');
         const boxedNumber = new Number(7);
         const boxedBoolean = new Boolean(true);
 
-        expect(dataClone(boxedString)).toBe(boxedString);
-        expect(dataClone(boxedNumber)).toBe(boxedNumber);
-        expect(dataClone(boxedBoolean)).toBe(boxedBoolean);
-        expect(dataClone({ v: boxedNumber }).v).toBe(boxedNumber);
+        const clonedString = dataClone(boxedString);
+        const clonedNumber = dataClone(boxedNumber);
+        const clonedBoolean = dataClone(boxedBoolean);
+
+        expect(clonedString).not.toBe(boxedString);
+        expect(clonedNumber).not.toBe(boxedNumber);
+        expect(clonedBoolean).not.toBe(boxedBoolean);
+        expect(clonedString instanceof String).toBe(true);
+        expect(clonedNumber instanceof Number).toBe(true);
+        expect(clonedBoolean instanceof Boolean).toBe(true);
+        expect(clonedString.valueOf()).toBe('x');
+        expect(clonedNumber.valueOf()).toBe(7);
+        expect(clonedBoolean.valueOf()).toBe(true);
+        // Nested boxed values are cloned too
+        expect(dataClone({ v: boxedNumber }).v).not.toBe(boxedNumber);
+    });
+
+    // Boxed Symbol/BigInt re-wrap through Object() (their constructors are not newable).
+    test('should clone boxed symbol and bigint values', () => {
+        const symbol = Symbol('tag');
+        const boxedSymbol = Object(symbol);
+        const boxedBigInt = Object(10n);
+
+        const clonedSymbol = dataClone(boxedSymbol);
+        const clonedBigInt = dataClone(boxedBigInt);
+
+        expect(clonedSymbol).not.toBe(boxedSymbol);
+        expect(clonedBigInt).not.toBe(boxedBigInt);
+        expect(clonedSymbol.valueOf()).toBe(symbol);
+        expect(clonedBigInt.valueOf()).toBe(10n);
     });
 
     // Functions are not plain objects: they are shared, not copied.
@@ -84,50 +109,65 @@ describe('dataClone primitives and nullish values', () => {
     });
 });
 
-describe('dataClone reference-preserving built-in objects', () => {
-    test('should return a Date by reference instead of cloning it', () => {
+describe('dataClone built-in objects (option B: cloned per type)', () => {
+    test('should clone a Date into a fresh instance with the same time value', () => {
         const date = new Date('2020-01-02T03:04:05.006Z');
 
-        expect(dataClone(date)).toBe(date);
+        const cloned = dataClone(date);
+        expect(cloned).not.toBe(date);
+        expect(cloned instanceof Date).toBe(true);
+        expect(cloned.getTime()).toBe(date.getTime());
 
         const wrapped = { d: date };
-        const cloned = dataClone(wrapped);
-        // The wrapper object is rebuilt, the Date inside it is the same instance.
-        expect(cloned.d).toBe(date);
-        expect(cloned.d).toBe(wrapped.d);
-        expect(cloned).not.toBe(wrapped);
+        const clonedWrapped = dataClone(wrapped);
+        expect(clonedWrapped.d).not.toBe(date);
+        expect(clonedWrapped.d.getTime()).toBe(date.getTime());
+        expect(clonedWrapped).not.toBe(wrapped);
     });
 
-    // Mutating the "clone" of a Map is visible in the source: proof of shared reference.
-    test('should return a Map by reference and leak mutations back to the source', () => {
+    // Mutating the cloned Map is invisible in the source: entries are rebuilt, values cloned.
+    test('should clone a Map with independently cloned entries', () => {
         const source = { m: new Map<string, any>([['k', { n: 1 }]]) };
         const cloned = dataClone(source);
 
-        expect(cloned.m).toBe(source.m);
+        expect(cloned.m).not.toBe(source.m);
+        expect(cloned.m instanceof Map).toBe(true);
+        expect(cloned.m.size).toBe(1);
+        expect(cloned.m.get('k')).not.toBe(source.m.get('k'));
+        expect(cloned.m.get('k')).toStrictEqual({ n: 1 });
         cloned.m.set('k2', 2);
-        expect(source.m.size).toBe(2);
-        // The map values are shared too — no per-entry copying happens.
-        expect(source.m.get('k')).toBe(cloned.m.get('k'));
+        expect(source.m.size).toBe(1);
     });
 
-    test('should return Set and WeakMap by reference', () => {
-        const set = new Set([1, 2]);
+    test('should clone Set and share WeakMap by reference', () => {
+        const set = new Set([{ deep: 1 }]);
         const weak = new WeakMap();
         const cloned = dataClone({ set, weak });
 
-        expect(cloned.set).toBe(set);
+        expect(cloned.set).not.toBe(set);
+        expect(cloned.set instanceof Set).toBe(true);
+        // Set entries are cloned
+        expect([...cloned.set][0]).not.toBe(set.values().next().value);
+        expect([...cloned.set][0]).toStrictEqual({ deep: 1 });
+        // WeakMap is a documented leaf: no baseline iteration API exists to copy its entries,
+        // so the very same instance is carried over (issue 0009 Option B names Map/Set only)
         expect(cloned.weak).toBe(weak);
-        expect(dataClone(set)).toBe(set);
+        expect(dataClone(set)).not.toBe(set);
     });
 
-    test('should return a RegExp by reference', () => {
+    test('should clone a RegExp with the same source and flags', () => {
         const re = /ab+c/gi;
-        expect(dataClone(re)).toBe(re);
-        expect(dataClone({ re }).re).toBe(re);
+        const cloned = dataClone(re);
+
+        expect(cloned).not.toBe(re);
+        expect(cloned instanceof RegExp).toBe(true);
+        expect(cloned.source).toBe('ab+c');
+        expect(cloned.flags).toBe('gi');
+        expect(dataClone({ re }).re).not.toBe(re);
     });
 
-    // Class instances (nested and inside arrays) keep constructor identity and are never rebuilt.
-    test('should return class instances by reference in objects and arrays', () => {
+    // Class instances keep constructor identity (prototype) and clone their own enumerable keys.
+    test('should clone class instances preserving their prototype', () => {
         class Widget {
             x = 1;
         }
@@ -135,23 +175,40 @@ describe('dataClone reference-preserving built-in objects', () => {
         const nested = { w: widget };
         const list = [widget];
 
-        expect(dataClone(nested).w).toBe(widget);
-        expect(dataClone(list)[0]).toBe(widget);
-        expect(dataClone(widget)).toBe(widget);
+        const clonedNested = dataClone(nested);
+        expect(clonedNested.w).not.toBe(widget);
+        expect(clonedNested.w instanceof Widget).toBe(true);
+        expect(clonedNested.w.x).toBe(1);
+        expect(Object.getPrototypeOf(clonedNested.w)).toBe(Widget.prototype);
+
+        const clonedList = dataClone(list);
+        expect(clonedList[0]).not.toBe(widget);
+        expect(clonedList[0] instanceof Widget).toBe(true);
+
+        const clonedWidget = dataClone(widget);
+        expect(clonedWidget).not.toBe(widget);
+        expect(clonedWidget instanceof Widget).toBe(true);
     });
 
-    // `Object.create(null)` has no constructor: typeName() is '' and the value is treated as the
-    // "null" branch of typeSwitch, so it is returned as-is even when nested.
-    test('should return prototype-less objects by reference and not recurse into them', () => {
-        const nullProto = Object.create(null);
+    // `Object.create(null)` now clones: a prototype-less result with cloned own keys.
+    test('should clone prototype-less objects into fresh prototype-less objects', () => {
+        const nullProto: Record<string, any> = Object.create(null);
         nullProto.a = 1;
 
-        expect(dataClone(nullProto)).toBe(nullProto);
+        const cloned = dataClone(nullProto);
+        expect(cloned).not.toBe(nullProto);
+        expect(Object.getPrototypeOf(cloned)).toBe(null);
+        expect(cloned.a).toBe(1);
 
         const wrapped = { o: nullProto };
-        const cloned = dataClone(wrapped);
-        expect(cloned.o).toBe(nullProto);
-        expect(cloned).not.toBe(wrapped);
+        const clonedWrapped = dataClone(wrapped);
+        expect(clonedWrapped.o).not.toBe(nullProto);
+        // toStrictEqual also compares prototypes, so the null-prototype shape is asserted
+        // key-by-key against a null-proto expectation
+        expect(Object.getPrototypeOf(clonedWrapped.o)).toBe(null);
+        expect(Object.keys(clonedWrapped.o)).toStrictEqual(['a']);
+        expect(clonedWrapped.o.a).toBe(1);
+        expect(clonedWrapped).not.toBe(wrapped);
     });
 });
 
@@ -190,15 +247,16 @@ describe('dataClone container rebuilding', () => {
         expect(cloned).toStrictEqual({ a: [1, { b: [2, { c: 99 }, { c: 7 }] }, 'appended'] });
     });
 
-    test('should keep shared references duplicated instead of identity-preserving', () => {
+    // The cache collapses shared references: one source object reached twice yields ONE clone.
+    test('should collapse shared references to a single cloned instance', () => {
         const leaf = { l: 1 };
         const source = { a: leaf, b: leaf };
         const cloned = dataClone(source);
 
         expect(cloned.a).not.toBe(leaf);
         expect(cloned.b).not.toBe(leaf);
-        // A cache-aware clone would make these equal; this implementation copies them separately.
-        expect(cloned.a).not.toBe(cloned.b);
+        // Cache-aware clone: both slots hold the SAME cloned instance
+        expect(cloned.a).toBe(cloned.b);
         expect(cloned).toStrictEqual({ a: { l: 1 }, b: { l: 1 } });
     });
 
@@ -215,13 +273,16 @@ describe('dataClone container rebuilding', () => {
         expect(JSON.stringify(cloned)).toBe('[null,1,null,2]');
     });
 
-    // Only own enumerable STRING keys are copied by objectEach, so symbol keys disappear.
-    test('should drop symbol-keyed properties while keeping string keys', () => {
+    // Symbol keys are copied now (Reflect.ownKeys filtered to enumerable), values cloned.
+    test('should keep symbol-keyed properties alongside string keys', () => {
         const key = Symbol('k');
-        const source = { [key]: 1, a: 2 };
+        const nested = { n: 1 };
+        const source: any = { [key]: nested, a: 2 };
         const cloned = dataClone(source);
 
-        expect(key in cloned).toBe(false);
+        expect(key in cloned).toBe(true);
+        expect(cloned[key]).not.toBe(nested);
+        expect(cloned[key]).toStrictEqual({ n: 1 });
         expect(Object.keys(cloned)).toStrictEqual(['a']);
         expect(cloned.a).toBe(2);
     });
@@ -247,9 +308,9 @@ describe('dataClone container rebuilding', () => {
 });
 
 describe('dataClone property descriptor handling', () => {
-    // The object branch enumerates with `Object.keys`, i.e. OWN ENUMERABLE STRING keys only.
-    // Accessors are therefore read (invoked) like any other property, while a non-enumerable
-    // own property is invisible and silently dropped from the clone.
+    // The object branch enumerates own keys filtered to ENUMERABLE ones. Accessors are read
+    // (invoked) like any other property, while a non-enumerable own property is invisible and
+    // silently dropped from the clone.
     test('should invoke enumerable getters once, clone their result, and drop non-enumerable own props', () => {
         const getterValue = { nested: 1 };
         let getterCalls = 0;
@@ -277,48 +338,88 @@ describe('dataClone property descriptor handling', () => {
         expect(cloned).not.toBe(source);
     });
 
-    // `Object.create(null)` has no constructor, so it never reaches the array/object branches
-    // (typeSwitch resolved it to the '' -> "null" name; the isObject predicate rejects it).
-    // It must stay shared BY REFERENCE, including its nested values, which are never visited.
-    test('should return a prototype-less object by reference without recursing into it', () => {
+    // `Object.create(null)` clones through the generic prototype-preserving branch now: the
+    // result is prototype-less and its nested values are visited and cloned.
+    test('should clone a prototype-less object and recurse into it', () => {
         const nullProto: Record<string, any> = Object.create(null);
         nullProto.inner = { a: 1 };
         Object.defineProperty(nullProto, 'list', { value: [1, 2], enumerable: false });
 
         const cloned = dataClone(nullProto);
 
-        expect(cloned).toBe(nullProto);
-        // No recursion: the nested object is the very same reference, not a copy.
-        expect(cloned.inner).toBe(nullProto.inner);
-        // A mutation through the "clone" is visible in the source.
+        expect(cloned).not.toBe(nullProto);
+        expect(Object.getPrototypeOf(cloned)).toBe(null);
+        // Recursion happens: the nested object is a copy, not the same reference.
+        expect(cloned.inner).not.toBe(nullProto.inner);
+        expect(cloned.inner).toStrictEqual({ a: 1 });
+        // Non-enumerable own props are still dropped
+        expect('list' in cloned).toBe(false);
+        // A mutation through the clone is invisible in the source.
         cloned.inner.a = 99;
-        expect(nullProto.inner).toStrictEqual({ a: 99 });
+        expect(nullProto.inner).toStrictEqual({ a: 1 });
     });
 });
 
 describe('dataClone circular structures', () => {
-    // There is no visited-set (the `cache` parameter is only in the `Structure` type signature,
-    // never in the implementation),
-    // so a self-referencing plain object recurses until the stack blows up.
-    test('should throw RangeError for a self-referencing object', () => {
+    // The per-call WeakMap cache clones cyclic data instead of overflowing the stack.
+    test('should clone a self-referencing object into a cyclic copy', () => {
         const circular: Record<string, any> = { a: 1 };
         circular.self = circular;
 
-        expect(() => dataClone(circular)).toThrow(RangeError);
+        const copy: any = dataClone(circular);
+
+        expect(copy).not.toBe(circular);
+        expect(copy.a).toBe(1);
+        // The clone's cycle points at the clone, not the source
+        expect(copy.self).toBe(copy);
+        expect(copy.self.self).toBe(copy);
     });
 
-    test('should throw RangeError for a self-referencing array', () => {
+    test('should clone a self-referencing array into a cyclic copy', () => {
         const circular: any[] = [];
         circular.push(circular);
 
-        expect(() => dataClone(circular)).toThrow(RangeError);
+        const copy: any[] = dataClone(circular);
+
+        expect(copy).not.toBe(circular);
+        expect(copy.length).toBe(1);
+        expect(copy[0]).toBe(copy);
     });
 
-    // A Date cycle is safe because Dates are never recursed into.
-    test('should not overflow when the cycle is hidden behind a Date reference', () => {
+    test('should clone mutual cycles across two objects', () => {
+        const first: any = { name: 'a' };
+        const second: any = { name: 'b' };
+        first.other = second;
+        second.other = first;
+
+        const copyFirst: any = dataClone(first);
+
+        expect(copyFirst).not.toBe(first);
+        expect(copyFirst.other).not.toBe(second);
+        expect(copyFirst.other.name).toBe('b');
+        // The back-reference points at the cloned first, closing the cycle in the copy
+        expect(copyFirst.other.other).toBe(copyFirst);
+    });
+
+    // With the cache, the same Date appearing twice in one tree collapses to ONE clone.
+    test('should collapse the same Date reached twice into a single cloned instance', () => {
+        const date = new Date(0);
+        const source = { x: date, y: date };
+
+        const copy = dataClone(source);
+
+        expect(copy.x).not.toBe(date);
+        expect(copy.x.getTime()).toBe(0);
+        expect(copy.x).toBe(copy.y);
+    });
+
+    // A Date cycle is safe because the Date clone is cached before any descent.
+    test('should clone the Date behind a hidden reference without overflowing', () => {
         const date = new Date(0);
         const source = { d: date };
 
-        expect(dataClone(source).d).toBe(date);
+        const cloned = dataClone(source);
+        expect(cloned.d).not.toBe(date);
+        expect(cloned.d.getTime()).toBe(0);
     });
 });

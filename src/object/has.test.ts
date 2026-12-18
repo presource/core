@@ -9,9 +9,9 @@ describe('Object Has', () => {
     });
 
     // ----------------------------------------------------------------------------------------
-    // Edge cases. Contract source: `objectHasKey` in src/object/has.ts - a bare own-property
-    // `object.hasOwnProperty(key)` guard, so the prototype chain is excluded. Only a
-    // `null`/`undefined` receiver surfaces a TypeError; primitives are boxed and answer normally.
+    // Edge cases. Contract source: `objectHasKey` in src/object/has.ts - `Object.prototype.
+    // hasOwnProperty.call` behind an `isInvalid` early return, so the prototype chain is
+    // excluded, null-prototype objects answer normally, and nullish receivers are `false`.
     // ----------------------------------------------------------------------------------------
 
     test('own properties are true and prototype-chain properties are false', () => {
@@ -70,21 +70,23 @@ describe('Object Has', () => {
         expect(objectHasKey('abc', 'length')).toBe(true);
     });
 
-    test('null and undefined receivers throw', () => {
-        expect(() => objectHasKey(null as any, 'a')).toThrow(TypeError);
-        expect(() => objectHasKey(null as any, 'a')).toThrow("Cannot read properties of null (reading 'hasOwnProperty')");
-        expect(() => objectHasKey(undefined as any, 'a')).toThrow(
-            "Cannot read properties of undefined (reading 'hasOwnProperty')"
-        );
+    test('null and undefined receivers answer false instead of throwing', () => {
+        // The `isInvalid` early return replaced the engine TypeError: there is no own-property
+        // table to consult, so the answer is `false` by rule (issue 0010 has-row).
+        expect(objectHasKey(null as any, 'a')).toBe(false);
+        expect(objectHasKey(undefined as any, 'a')).toBe(false);
     });
 
-    test('prototype-less objects throw because hasOwnProperty is looked up on the receiver', () => {
-        // `objectHasKey` calls `object.hasOwnProperty` instead of Object.prototype.hasOwnProperty.call,
-        // so a null-prototype object has no method to invoke
+    test('prototype-less objects answer normally through hasOwnProperty.call', () => {
+        // `Object.prototype.hasOwnProperty.call(bare, key)` works on a null-prototype receiver,
+        // where the old `bare.hasOwnProperty(key)` threw "hasOwnProperty is not a function".
         const bare = Object.create(null) as Record<string, number>;
         bare.z = 1;
 
-        expect(() => objectHasKey(bare, 'z')).toThrow(TypeError);
-        expect(() => objectHasKey(bare, 'z')).toThrow('hasOwnProperty is not a function');
+        expect(objectHasKey(bare, 'z')).toBe(true);
+        expect(objectHasKey(bare, 'missing')).toBe(false);
+        // A non-enumerable own property still counts as present
+        Object.defineProperty(bare, 'hidden', { value: 2, enumerable: false });
+        expect(objectHasKey(bare, 'hidden')).toBe(true);
     });
 });

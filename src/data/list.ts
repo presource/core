@@ -75,6 +75,16 @@ type DataList = <T extends {}>(list: { [key: string]: any }, structure: T) => an
  *          - As an object, `proxy[key]` gets/sets observed data.
  */
 export const dataList: DataList = (list: any, structure) => {
+    /**
+     * Joins a path array into a dotted key string, stringifying every segment first.
+     *
+     * `Array.prototype.join` coerces with `ToString`, which THROWS on a symbol segment —
+     * the old `path.join('.')` therefore blew up AFTER the value had already been written
+     * to the source. `String(segment)` covers symbols (`'Symbol(x)'`) and numbers alike,
+     * so a non-string key resolves to its string form instead of throwing mid-write.
+     */
+    const pathKey = (segments: any[]) => segments.map((segment) => String(segment)).join('.');
+
     // Wrap `list` with an observer that fires on every property mutation
     const observedData = objectObserve(list, ({ method, value, current, path }) => {
         // Only react to property assignments (not deletions or other operations)
@@ -123,8 +133,8 @@ export const dataList: DataList = (list: any, structure) => {
                     pointer.push(key);
 
                     triggerCallback({
-                        key: keyArray.join('.'),
-                        pointer: pointer.join('.'),
+                        key: pathKey(keyArray),
+                        pointer: pathKey(pointer),
                         value: val
                     });
                 });
@@ -134,8 +144,8 @@ export const dataList: DataList = (list: any, structure) => {
                 // callback's `path` array un-mutated, matching the object branch
                 // above; the produced pointer string is identical either way.
                 triggerCallback({
-                    key: path.join('.'),
-                    pointer: path.slice(1).join('.'),
+                    key: pathKey(path),
+                    pointer: pathKey(path.slice(1)),
                     value
                 });
             }
@@ -161,6 +171,13 @@ export const dataList: DataList = (list: any, structure) => {
         // Property write: update the observed data (which fires the change callbacks)
         set: ({ k, v }) => {
             observedData[k] = v;
+        },
+        // Property delete: forward to the observed data wrapper, which deletes on the raw
+        // source list. Without this trap the delete landed on the internal handler function
+        // used as the proxy target and reported success while the entry stayed intact. The
+        // observer only reports 'set', so no structure callback fires for a deletion.
+        delete: ({ k }) => {
+            delete observedData[k];
         }
     });
 

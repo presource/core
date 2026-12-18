@@ -47,7 +47,7 @@ describe('Callback relay', () => {
         expect(result).toBeNull();
     });
 
-    test('relay resolves when queue is empty', async () => {
+    test('awaiting the accessor waits for the enqueued work', async () => {
         const result: string[] = [];
         const relay = scriptChain({
             step: () => {
@@ -57,21 +57,81 @@ describe('Callback relay', () => {
 
         const runRelay = relay.step();
 
-        // The accessor returned by `scriptChain` is a plain function, NOT the run
-        // relay (src/script/chain.ts:78-80 stub, 151 trigger attach), so awaiting it
-        // does not wait for the queue to drain.
-        expect(await relay).toBe(relay);
+        // Still queued: nothing has run yet
         expect(result).toStrictEqual([]);
 
-        // The object returned by the trigger is the real drain signal
+        // docs/issues/0003 flip: the accessor is now thenable (a non-enumerable
+        // `then` forwards to the CURRENT run's relay), so awaiting it waits for
+        // the enqueued callback instead of resolving to the accessor itself.
+        await relay;
+        expect(result).toStrictEqual(['step']);
+
+        // The trigger's relay is the same settlement — already resolved
         await runRelay;
         expect(result).toStrictEqual(['step']);
     });
 
+    test('two sequential awaits on one chain each wait for their own run', async () => {
+        // docs/issues/0003 "tests to add": each run builds its own
+        // `functionQueue`, and the drained run's relay is dropped, so the second
+        // await resolves only after the second run drained.
+        const events: string[] = [];
+        const relay = scriptChain({
+            step: () => {
+                events.push('step');
+            }
+        });
+
+        relay.step();
+        await relay;
+        expect(events).toStrictEqual(['step']);
+
+        relay.step();
+        await relay;
+        expect(events).toStrictEqual(['step', 'step']);
+    });
+
+    test('awaiting an untouched chain resolves immediately and stays usable', async () => {
+        // docs/issues/0003 proposal 2: an empty instance resolves at once (an
+        // unprocessed queue would never fire `complete`) and is dropped, so the
+        // NEXT trigger builds a fresh pair whose await waits for real work.
+        const events: string[] = [];
+        const relay = scriptChain({
+            step: () => {
+                events.push('step');
+            }
+        });
+
+        await relay;
+        expect(events).toStrictEqual([]);
+
+        relay.step();
+        await relay;
+        expect(events).toStrictEqual(['step']);
+    });
+
+    test('await chain.step() runs the second enqueued step only after the first', async () => {
+        // docs/issues/0003 "tests to add": FIFO inside one run is the whole
+        // point of the relay — the await settles on drain, not on first step.
+        const events: string[] = [];
+        const relay = scriptChain({
+            first: () => {
+                events.push('first');
+            },
+            second: () => {
+                events.push('second');
+            }
+        });
+
+        await relay.second().first();
+        expect(events).toStrictEqual(['second', 'first']);
+    });
+
     // CONTRACT: every key of the input map becomes a callable method on the
     // returned accessor, and the accessor itself is a plain function whose direct
-    // call is a no-op returning null (src/script/chain.ts:78-80 stub, 151 trigger
-    // attach).
+    // call is a no-op returning null (src/script/chain.ts:88-90 stub, 199 trigger
+    // attach; the `then` for awaiting is non-enumerable so it stays out of the
+    // key list below).
     test('Every key becomes a relay method on the returned accessor', () => {
         const relay = scriptChain({
             apple: () => {},
@@ -90,7 +150,7 @@ describe('Callback relay', () => {
 
     // CONTRACT: invoking a trigger does NOT run the callback synchronously — it
     // enqueues into the internal `functionQueue` (deferred by one timer) and hands
-    // back the lazily generated relay (src/script/chain.ts:78-89).
+    // back the lazily generated relay (src/script/chain.ts:88-110).
     test('Trigger enqueues instead of running inline and returns the run relay', async () => {
         const result: string[] = [];
         const relay = scriptChain({
@@ -150,7 +210,7 @@ describe('Callback relay', () => {
     // CONTRACT: the callback payload is exactly `{ script, args }`, where `script`
     // is the accessor object returned by `scriptChain` and `args` is the verbatim
     // argument list of the trigger call (the trigger wrapper builds `const params = { script, args }`
-    // in src/script/chain.ts).
+    // in src/script/chain.ts:110).
     test('Callback payload is exactly { script, args }', async () => {
         const payloads: { keys: string[]; args: unknown[]; isAccessor: boolean; returnType: string }[] = [];
 

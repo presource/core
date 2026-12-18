@@ -122,16 +122,18 @@ describe('Testing objectFill functionality', () => {
         expect(result.fn).toBe(fn);
     });
 
-    test('null or undefined fill source throws from Object.keys', () => {
-        expect(() => objectFill({ a: 1 }, null as any)).toThrow('Cannot convert undefined or null to object');
-        expect(() => objectFill({ a: 1 }, undefined as any)).toThrow('Cannot convert undefined or null to object');
+    test('null or undefined fill source throws the named objectEach guard', () => {
+        expect(() => objectFill({ a: 1 }, null as any)).toThrow('objectEach: object is null or undefined');
+        expect(() => objectFill({ a: 1 }, undefined as any)).toThrow('objectEach: object is null or undefined');
     });
 
-    test('null or undefined target throws on the hasOwnProperty call', () => {
+    test('null or undefined target throws on the assignment, not on the key check', () => {
+        // objectHasKey now answers `false` for a nullish receiver (issue 0010 has-row), so the
+        // fill proceeds to the write and the engine rejects the property set on `null`.
         expect(() => objectFill(null as any, { a: 1 })).toThrow(TypeError);
-        expect(() => objectFill(null as any, { a: 1 })).toThrow("Cannot read properties of null (reading 'hasOwnProperty')");
+        expect(() => objectFill(null as any, { a: 1 })).toThrow("Cannot set properties of null (setting 'a')");
         expect(() => objectFill(undefined as any, { a: 1 })).toThrow(
-            "Cannot read properties of undefined (reading 'hasOwnProperty')"
+            "Cannot set properties of undefined (setting 'a')"
         );
     });
 

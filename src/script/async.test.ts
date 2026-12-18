@@ -133,7 +133,7 @@ describe('script async requirement', () => {
         });
 
         // `kickoff` finds zero pending tasks and resolves the drain signal at once
-        // (src/script/async.ts:154-163) — no timer involved, one microtask is enough
+        // (src/script/async.ts:199-208) — no timer involved, one microtask is enough
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(settled).toBe('resolved');
         expect(await first).toBeUndefined();
@@ -144,8 +144,10 @@ describe('script async requirement', () => {
 
     it('should not re-enter a task once the run is killed', async () => {
         // Task A always asks for a retry; task B succeeds and the guard then kills
-        // the run, so A's scheduled retry is skipped by the `if (!killed)` gate
-        // (src/script/async.ts:138-146).
+        // the run. A's scheduled retry fires and re-enters `runTask`, where the
+        // top-of-function `if (killed) return;` entry guard stops it before the
+        // callback runs again (src/script/async.ts:125) — the retry path invokes
+        // `runTask` unconditionally and relies on that single entry check.
         const script = scriptAsync();
         const events: string[] = [];
         let retryCalls = 0;
@@ -188,7 +190,7 @@ describe('script async requirement', () => {
 
     it('should resolve before a slow task finishes when the run is killed', async () => {
         // The kill happens while task 1 is still awaiting: its continuation hits the
-        // `if (killed) return;` guard right after the callback (src/script/async.ts:114).
+        // `if (killed) return;` guard right after the callback (src/script/async.ts:150).
         const script = scriptAsync();
         const events: string[] = [];
 
@@ -251,7 +253,7 @@ describe('script async requirement', () => {
     });
 
     it('should cover checkDrained early return when killed flag is set', async () => {
-        // Covers src/script/async.ts:100 — `if (killed) return;` inside `checkDrained`.
+        // Covers src/script/async.ts:111 — `if (killed) return;` inside `checkDrained`.
         // Both tasks pass their own `killed` check while it is still false, then both
         // await the guard. The guard kills for the FIRST caller (which resolves the
         // drain signal) and lets the SECOND caller through, so that task falls all the
@@ -297,7 +299,7 @@ describe('script async requirement', () => {
     });
 
     it('should skip a stale retry whose task already completed (runTask pending guard)', async () => {
-        // Covers src/script/async.ts:108 — `if (killed || !task.flags.pending) return;`.
+        // Covers src/script/async.ts:131 — `if (!task.flags.pending) { checkDrained(); return; }`.
         // Two concurrent `process()` calls share one task list: the first call queues a
         // retry (setTimeout(0)) for task A, the second call runs A to completion
         // synchronously, so when the first call's retry re-enters `runTask`, A is no
@@ -351,11 +353,11 @@ describe('script async requirement', () => {
         expect(secondState).toBe('resolved');
     });
 
-    it('should leave the first run unsettled when a stale retry is its only task', async () => {
-        // Same pending-guard path as above (src/script/async.ts:108), but without any
-        // other in-flight task: the stale retry returns early WITHOUT notifying its own
-        // drain signal, so the first `process()` promise never settles. Documented as-is
-        // (the drain notification for an early return is the gap, src/script/async.ts:108).
+    it('should settle both runs when a stale retry is the first run only task', async () => {
+        // Same pending-guard path as above (src/script/async.ts:131-134), but without any
+        // other in-flight task: the stale re-entry now checks the drain signal of its own
+        // frame before returning, so the first `process()` settles instead of hanging
+        // (docs/issues/0001 — this test used to pin the unsettled behaviour on purpose).
         const script = scriptAsync();
         const events: string[] = [];
         let calls = 0;
@@ -375,17 +377,16 @@ describe('script async requirement', () => {
         // Let the scheduled retry timer (setTimeout(0)) fire and settle
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
         await new Promise<void>((resolve) => setImmediate(resolve));
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
         expect(events).toStrictEqual(['run1', 'run2']);
         expect(calls).toBe(2);
         expect(second).toBeUndefined();
-        expect(firstState).toBe('pending');
+        expect(firstState).toBe('resolved');
     });
 
     it('should not run tasks appended after process() has started', async () => {
         // `kickoff` snapshots the pending list synchronously, so a later append is
-        // invisible to the in-flight run (src/script/async.ts:154-165).
+        // invisible to the in-flight run (src/script/async.ts:199-208).
         const script = scriptAsync();
         let calls = 0;
 
@@ -501,14 +502,20 @@ describe('script async requirement', () => {
         expect(second).toBeUndefined();
     });
 
-    it('should never settle and surface an escaping rejection as an unhandled rejection', async () => {
-        // A task that rejects while pending escapes `await task.callback()`
-        // (src/script/async.ts:111): the `running--` and drain bookkeeping never run,
-        // so `process()` hangs and the error only shows up as an unhandled rejection.
+    it('should settle when a task rejects: the rejection is retried up to the bound', async () => {
+        // docs/issues/0001 flip: a rejecting task used to escape `await task.callback()`
+        // (the unguarded await), skip the `running--`/drain bookkeeping, hang
+        // `process()`, and surface only as an `unhandledRejection`. Now a rejection is
+        // treated exactly like an explicit `false` retry signal: the task runs up to
+        // MAX_RETRIES (5) passes, is then marked permanently failed, and the run
+        // settles. Nothing escapes any more — the listener juggling stays only to pin
+        // that the escaped-rejection list is exactly empty.
         const script = scriptAsync();
         const events: string[] = [];
+        let throwCalls = 0;
 
         script.append(async () => {
+            throwCalls++;
             events.push('throw');
             throw new Error('boom');
         });
@@ -519,12 +526,10 @@ describe('script async requirement', () => {
         });
 
         let state = 'pending';
-        script.process().then(() => {
+        const processed = script.process().then(() => {
             state = 'resolved';
         });
 
-        // Capture the escaped rejection so it cannot terminate the worker; the
-        // assertion is exact (one rejection, original message).
         const previousListeners = process.listeners('unhandledRejection') as unknown as ((...args: any[]) => void)[];
         const rejections: string[] = [];
         const listener = (reason: unknown) => {
@@ -533,7 +538,10 @@ describe('script async requirement', () => {
         process.removeAllListeners('unhandledRejection');
         process.on('unhandledRejection', listener);
         try {
-            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            // The run now SETTLES, so awaiting it is the deterministic barrier;
+            // the extra ticks below only give node a chance to publish a
+            // rejection nobody handled (there must be none).
+            await processed;
             await new Promise<void>((resolve) => setImmediate(resolve));
             await new Promise<void>((resolve) => setTimeout(resolve, 0));
         } finally {
@@ -541,16 +549,19 @@ describe('script async requirement', () => {
             previousListeners.forEach((existing) => process.on('unhandledRejection', existing));
         }
 
-        expect(events).toStrictEqual(['throw', 'ok']);
-        expect(state).toBe('pending');
-        expect(rejections).toStrictEqual(['boom']);
+        // The rejecting task runs 5 passes (the bound); the healthy task runs its
+        // single synchronous pass second (kickoff order), so its event lands second.
+        expect(throwCalls).toBe(5);
+        expect(events).toStrictEqual(['throw', 'ok', 'throw', 'throw', 'throw', 'throw']);
+        expect(state).toBe('resolved');
+        expect(rejections).toStrictEqual([]);
     });
 
-    it('should swallow a rejection that escapes the fire-and-forget retry path', async () => {
-        // The retry is invoked without awaiting (src/script/async.ts:145), so a
-        // rejection from a retried pass is lost by the runner: the original task
-        // promise already settled, but the drain still never fires because the retry
-        // leaked its `running` increment.
+    it('should settle when a rejection escapes the retry path itself', async () => {
+        // docs/issues/0001 flip: the retry used to be fire-and-forget, so a rejection
+        // on a retried pass leaked into the process. The retry is now awaited inside
+        // the same guarded frame, and the rejection maps to the bounded retry signal:
+        // the task exhausts the bound (5 passes) and the run settles cleanly.
         const script = scriptAsync();
         const events: string[] = [];
         let calls = 0;
@@ -571,7 +582,7 @@ describe('script async requirement', () => {
         });
 
         let state = 'pending';
-        script.process().then(() => {
+        const processed = script.process().then(() => {
             state = 'resolved';
         });
 
@@ -583,7 +594,10 @@ describe('script async requirement', () => {
         process.removeAllListeners('unhandledRejection');
         process.on('unhandledRejection', listener);
         try {
-            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            // The run now SETTLES, so awaiting it is the deterministic barrier;
+            // the extra ticks below only give node a chance to publish a
+            // rejection nobody handled (there must be none).
+            await processed;
             await new Promise<void>((resolve) => setImmediate(resolve));
             await new Promise<void>((resolve) => setTimeout(resolve, 0));
         } finally {
@@ -591,9 +605,170 @@ describe('script async requirement', () => {
             previousListeners.forEach((existing) => process.on('unhandledRejection', existing));
         }
 
+        // Pass 1 asks for a retry; passes 2-5 throw and exhaust the bound
+        expect(calls).toBe(5);
+        expect(events).toStrictEqual(['retry-me', 'ok', 'throw-on-retry', 'throw-on-retry', 'throw-on-retry', 'throw-on-retry']);
+        expect(state).toBe('resolved');
+        expect(rejections).toStrictEqual([]);
+    });
+
+    it('should retry a rejecting task once and settle when the retry succeeds', async () => {
+        // docs/issues/0001 "tests to add": one rejection followed by success — the
+        // rejection is the retry signal, the retry counter advances by exactly one
+        // pass, and the run settles exactly once.
+        const script = scriptAsync();
+        const events: string[] = [];
+        let calls = 0;
+        let settleCount = 0;
+
+        script.append(async () => {
+            calls++;
+            if (calls === 1) {
+                events.push('reject');
+                throw new Error('once');
+            }
+            events.push('succeed');
+        });
+
+        await script.process().then(() => {
+            settleCount++;
+        });
+
         expect(calls).toBe(2);
-        expect(events).toStrictEqual(['retry-me', 'ok', 'throw-on-retry']);
-        expect(state).toBe('pending');
-        expect(rejections).toStrictEqual(['retryboom']);
+        expect(events).toStrictEqual(['reject', 'succeed']);
+        expect(settleCount).toBe(1);
+    });
+
+    it('should stop at the retry bound and leave the task permanently failed', async () => {
+        // docs/issues/0001 "tests to add": a task that always rejects runs exactly
+        // MAX_RETRIES passes, the run settles (no infinite loop), and the task is
+        // marked permanently failed — `pending` is false, so a second `process()`
+        // never re-runs it.
+        const script = scriptAsync();
+        let calls = 0;
+        let settleCount = 0;
+
+        script.append(async () => {
+            calls++;
+            throw new Error('always');
+        });
+
+        await script.process().then(() => {
+            settleCount++;
+        });
+
+        expect(calls).toBe(5);
+        expect(settleCount).toBe(1);
+
+        // Permanently failed: the second run finds nothing pending and does not re-run it
+        expect(await script.process()).toBeUndefined();
+        expect(calls).toBe(5);
+    });
+
+    it('should settle when the shouldContinue guard rejects — rejection is treated as stop', async () => {
+        // NEW-1 pin: `await input.shouldContinue()` used to be the last UNGUARDED await
+        // of `runTask`. A rejecting guard escaped through kickoff's discarded promises —
+        // an `unhandledRejection`, and with a single task a wedged drain (`checkDrained`
+        // never ran). A guard rejection is now treated exactly like an explicit `false`:
+        // the run is killed and `process()` settles; the rejection never escapes.
+        const script = scriptAsync();
+        const events: string[] = [];
+        let guardCalls = 0;
+
+        script.append(async () => {
+            events.push('task');
+            return true;
+        });
+
+        let state = 'pending';
+        const processed = script
+            .process({
+                shouldContinue: async () => {
+                    guardCalls++;
+                    events.push('guard');
+                    throw new Error('guardboom');
+                }
+            })
+            .then(() => {
+                state = 'resolved';
+            });
+
+        const previousListeners = process.listeners('unhandledRejection') as unknown as ((...args: any[]) => void)[];
+        const rejections: string[] = [];
+        const listener = (reason: unknown) => {
+            rejections.push(reason instanceof Error ? reason.message : String(reason));
+        };
+        process.removeAllListeners('unhandledRejection');
+        process.on('unhandledRejection', listener);
+        try {
+            // The run SETTLES, so awaiting it is the deterministic barrier; the extra
+            // ticks only give node a chance to publish a rejection nobody handled
+            // (there must be none).
+            await processed;
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        } finally {
+            process.removeAllListeners('unhandledRejection');
+            previousListeners.forEach((existing) => process.on('unhandledRejection', existing));
+        }
+
+        expect(events).toStrictEqual(['task', 'guard']);
+        expect(guardCalls).toBe(1);
+        expect(state).toBe('resolved');
+        expect(rejections).toStrictEqual([]);
+
+        // The killed-by-rejection task was already marked completed when the guard ran
+        // (the `false`-kill path marks it before consulting the guard), so a second
+        // process() finds nothing pending and consults the guard zero further times.
+        expect(await script.process()).toBeUndefined();
+        expect(guardCalls).toBe(1);
+    });
+
+    it('should settle when the shouldContinue guard throws synchronously', async () => {
+        // Same stop path as the rejection case: the guard CALL sits inside the
+        // try/catch, so a synchronous throw is caught before any await — nothing
+        // escapes as an unhandledRejection and the run still drains.
+        const script = scriptAsync();
+        const events: string[] = [];
+        let guardCalls = 0;
+
+        script.append(async () => {
+            events.push('task');
+            return true;
+        });
+
+        let state = 'pending';
+        const processed = script
+            .process({
+                shouldContinue: () => {
+                    guardCalls++;
+                    events.push('guard');
+                    throw new Error('guardthrow');
+                }
+            })
+            .then(() => {
+                state = 'resolved';
+            });
+
+        const previousListeners = process.listeners('unhandledRejection') as unknown as ((...args: any[]) => void)[];
+        const rejections: string[] = [];
+        const listener = (reason: unknown) => {
+            rejections.push(reason instanceof Error ? reason.message : String(reason));
+        };
+        process.removeAllListeners('unhandledRejection');
+        process.on('unhandledRejection', listener);
+        try {
+            await processed;
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        } finally {
+            process.removeAllListeners('unhandledRejection');
+            previousListeners.forEach((existing) => process.on('unhandledRejection', existing));
+        }
+
+        expect(events).toStrictEqual(['task', 'guard']);
+        expect(guardCalls).toBe(1);
+        expect(state).toBe('resolved');
+        expect(rejections).toStrictEqual([]);
     });
 });

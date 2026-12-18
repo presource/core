@@ -51,6 +51,19 @@ describe('arrayCreate Requirement', () => {
       expect(arrayCreate(-0)).toStrictEqual([]);
     });
 
+    // Issue 0011 P3 row: the floor-only clamp let `Infinity` through, pushing `undefined`
+    // until V8's own RangeError landed billions of elements in. The finite upper bound now
+    // fails fast with a named TypeError instead.
+    test('lengths past the maximum array length throw a named TypeError', () => {
+      expect(() => arrayCreate(Infinity)).toThrow(TypeError);
+      expect(() => arrayCreate(Infinity)).toThrow(
+        'arrayCreate: length Infinity exceeds the maximum array length of 4294967295'
+      );
+      expect(() => arrayCreate(2 ** 53)).toThrow('arrayCreate: length 9007199254740992 exceeds the maximum array length of 4294967295');
+      // Just past the bound: the floor still applies before the comparison
+      expect(() => arrayCreate(4294967296)).toThrow('arrayCreate: length 4294967296 exceeds the maximum array length of 4294967295');
+    });
+
     test('Non-number, non-function inputs produce an empty array (never throws)', () => {
       // These hit `typeSwitch` branches that `arrayCreate` does not declare, so the
       // shared `result` array is simply returned untouched.

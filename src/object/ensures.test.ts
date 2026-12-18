@@ -107,17 +107,24 @@ describe('Array Ensures: Ensuring a variable is an array', () => {
         expect(result['Symbol(tag)']).toBe(symbol);
     });
 
-    test('objects without a prototype are misclassified as null', () => {
-        // typeConstructor() reads `value?.constructor`, which is undefined for a bare object,
-        // and typeSwitch then maps the empty type name to the "null" bucket
+    test('prototype-less objects are returned as-is (0006: the "" bucket acts like the object bucket)', () => {
+        // typeConstructor() reads `value?.constructor`, which is undefined for a bare
+        // object, so typeSwitch resolves the '' name; since 0006 option B '' is no
+        // longer rerouted to the "null" bucket - objectEnsures gives it its own
+        // as-is branch, matching the documented "plain object => as-is" contract
         const bare = Object.create(null) as { z: number };
         bare.z = 9;
         const result = objectEnsures(bare);
 
-        // The bare object is wrapped, not returned: the key is the "null" sentinel string
-        expect(Object.keys(result)).toStrictEqual(['null']);
-        expect(result.null).toBe(bare);
-        expect(result.null.z).toBe(9);
-        expect(result === bare).toBe(false);
+        expect(result).toBe(bare);
+        expect(result.z).toBe(9);
+    });
+
+    test('anonymous-class instances share the "" sentinel and are returned as-is', () => {
+        // An anonymous class has a constructor whose name is '', so typeName() is ''
+        // and the constructor-less branch returns the instance untouched
+        const instance = new (class {})();
+
+        expect(objectEnsures(instance)).toBe(instance);
     });
 });
