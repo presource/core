@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
     test: {
-        setupFiles: [fileURLToPath(new URL('../../../vitest.setup.ts', import.meta.url))],
+        setupFiles: [fileURLToPath(new URL('./vitest.setup.ts', import.meta.url))],
         environment: 'happy-dom',
         globals: true,
         include: ['**/*.{test,spec}.{ts,tsx,js,jsx}'],

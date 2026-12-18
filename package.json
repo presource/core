@@ -1,6 +1,6 @@
 {
     "name": "@presource/core",
-    "version": "1.0.8",
+    "version": "1.1.0",
     "description": "Core Javascript Utility",
     "type": "module",
     "main": "src/index.ts",
